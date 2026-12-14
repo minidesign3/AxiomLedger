@@ -286,7 +286,8 @@ def export_entity_vault_zip(entity: str | None = None, tax_year: str | None = No
 
         if vault_folder.exists():
             for file_path in sorted(vault_folder.rglob("*")):
-                if file_path.is_file():
+                # Hidden files are app sidecars (e.g. PDF Source View cache), not originals.
+                if file_path.is_file() and not file_path.name.startswith("."):
                     arcname = str(file_path.relative_to(vault_folder))
                     try:
                         zf.writestr(f"Original_Files/{arcname}", file_path.read_bytes())

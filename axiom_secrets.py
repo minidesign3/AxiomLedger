@@ -71,3 +71,37 @@ def migrate_key_out_of_store(store: dict[str, object]) -> bool:
         save_gemini_key(legacy)
     store["google_genai_api_key"] = ""
     return True
+
+
+# NanoGPT (OpenAI-compatible gateway used for scanned-PDF OCR) — same private-file rules.
+_NANOGPT_ENV_VARS = ("NANOGPT_API_KEY",)
+_NANOGPT_FILE_NAME = "nanogpt_api_key"
+
+
+def load_nanogpt_key() -> str:
+    for var in _NANOGPT_ENV_VARS:
+        value = os.environ.get(var, "").strip()
+        if value:
+            return value
+    try:
+        return (secrets_dir() / _NANOGPT_FILE_NAME).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def save_nanogpt_key(key: str) -> None:
+    """Write (or with an empty key, delete) the private NanoGPT key file (dir 0700, file 0600)."""
+    path = secrets_dir() / _NANOGPT_FILE_NAME
+    key = (key or "").strip()
+    if not key:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(key)
+    os.chmod(path, 0o600)

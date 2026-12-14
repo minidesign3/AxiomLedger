@@ -40,8 +40,23 @@
 [data-testid="stSidebar"] {
     background-color: #16181C !important;
     border-right: 1px solid #262930 !important;
+}
+
+/* Width limits apply only while expanded: a forced min-width on the collapsed
+   sidebar kept reserving 290px, so the main area/tables never grew. */
+[data-testid="stSidebar"][data-collapsed="false"],
+[data-testid="stSidebar"][aria-expanded="true"] {
     min-width: 290px !important;
     max-width: 360px !important;
+}
+
+[data-testid="stSidebar"][data-collapsed="true"],
+[data-testid="stSidebar"][aria-expanded="false"] {
+    min-width: 0 !important;
+    max-width: 0 !important;
+    width: 0 !important;
+    border-right: none !important;
+    overflow: hidden !important;
 }
 
 [data-testid="stSidebarNav"] ul li a {
@@ -616,4 +631,91 @@ h1, h2, h3, h4, h5, h6 {
 .axiom-sb-user-meta {
     color: #6C727F;
     font-size: 0.7rem;
+}
+
+/* ------------------------------------------------------------------------
+   Item dropdown contrast. The data-editor SelectboxColumn editor is a
+   react-select (`.glide-select`) whose menu (`.click-outside-ignore`) is
+   portalled; by default both use the grid's cell colour and blend into the
+   table. Give the typing box and its option list a distinct slate-blue.
+   ------------------------------------------------------------------------ */
+.glide-select,
+.glide-select > div {
+    background-color: #1F2A3D !important;
+    color: #F3F4F6 !important;
+}
+
+.glide-select > div {
+    border: 1px solid #60A5FA !important;
+    border-radius: 3px !important;
+}
+
+.glide-select input {
+    color: #F3F4F6 !important;
+}
+
+div.click-outside-ignore {
+    background-color: #1F2A3D !important;
+    border: 1px solid #3B4A63 !important;
+    border-radius: 4px !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55) !important;
+}
+
+div.click-outside-ignore [id*="-option-"] {
+    background-color: transparent !important;
+    color: #E2E4E9 !important;
+}
+
+div.click-outside-ignore [id*="-option-"]:hover {
+    background-color: #2F3F5C !important;
+    color: #FFFFFF !important;
+}
+
+div.click-outside-ignore [id*="-option-"][aria-selected="true"] {
+    background-color: #36486A !important;
+    color: #FFFFFF !important;
+}
+
+/* Hidden hand-over input the menu script writes the typed text into */
+[class*="st-key-axiom_item_channel_"] {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    overflow: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
+
+/* Pinned "➕ Add new item…" row injected by assets/add_item_menu.js */
+div.click-outside-ignore .axiom-add-item-row {
+    padding: 8px 12px;
+    color: #93C5FD;
+    font-weight: 600;
+    font-size: 0.85rem;
+    cursor: pointer;
+    border-bottom: 1px solid #3B4A63;
+    background-color: #1A2436;
+}
+
+div.click-outside-ignore .axiom-add-item-row:hover {
+    background-color: #2F3F5C;
+    color: #FFFFFF;
+}
+
+/* Streamlit selectbox popover lists (incl. the quick-add search box) */
+[data-baseweb="popover"] ul[role="listbox"] {
+    background-color: #1F2A3D !important;
+    border: 1px solid #3B4A63 !important;
+}
+
+[data-baseweb="popover"] ul[role="listbox"] li:hover,
+[data-baseweb="popover"] ul[role="listbox"] li[aria-selected="true"] {
+    background-color: #2F3F5C !important;
+}
+
+/* "➕ Add a new Item" pop-up: bright input so it stands out from the page */
+[role="dialog"] .stTextInput > div > div > input {
+    background-color: #24324A !important;
+    border: 1px solid #60A5FA !important;
+    color: #F3F4F6 !important;
 }

@@ -126,7 +126,12 @@ def _default_property_resolver(address: str) -> str:
     """
     try:
         from axiom_account_codes import detect_property_from_text
+        from axiom_pdf_headings import lookup_confirmed_heading
 
+        # A heading the user confirmed in the PDF Source View always wins.
+        confirmed = lookup_confirmed_heading(address)
+        if confirmed:
+            return confirmed
         street = address.split(",")[0].strip()
         found = detect_property_from_text(street) if street else UNASSIGNED_PROPERTY
         return found if found != UNASSIGNED_PROPERTY else detect_property_from_text(address)
@@ -326,11 +331,15 @@ def parse_pm_statement_pages(
     return None
 
 
-def parse_pm_statement_pdf(pdf_bytes: bytes) -> pd.DataFrame | None:
+def parse_pm_statement_pdf(
+    pdf_bytes: bytes,
+    resolve_property: PropertyResolver | None = None,
+) -> pd.DataFrame | None:
     """Open a PDF with pdfplumber and parse it if it is a known PM statement layout.
 
     Text layouts (CSI expense report / year end summary) are tried first, then the
-    column-position-aware annual layouts in ``axiom_pm_annual``.
+    column-position-aware annual layouts in ``axiom_pm_annual``. ``resolve_property``
+    lets the PDF Source View record every heading -> property decision.
     """
     import pdfplumber
 
@@ -339,8 +348,8 @@ def parse_pm_statement_pdf(pdf_bytes: bytes) -> pd.DataFrame | None:
 
     with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
         pages = [(page.extract_text() or "") for page in pdf.pages]
-        parsed = parse_pm_statement_pages(pages)
+        parsed = parse_pm_statement_pages(pages, resolve_property)
         if parsed is not None:
             return parsed
         line_pages = [words_to_lines(page.extract_words()) for page in pdf.pages]
-    return parse_annual_statement_lines(line_pages)
+    return parse_annual_statement_lines(line_pages, resolve_property)

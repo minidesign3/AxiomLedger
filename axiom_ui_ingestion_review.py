@@ -27,6 +27,7 @@ from axiom_traffic import is_row_red_or_unsure
 from axiom_ui_components import render_property_editor_widget
 from axiom_ui_ingestion_common import ReviewContext
 from axiom_ui_ingestion_review_sheet import _render_review_sheet
+from axiom_ui_pdf_source import render_pdf_source_panel
 from axiom_upload import run_ocr_on_screenshot_record
 
 
@@ -55,6 +56,8 @@ def _render_full_page_file_reviewer(
 
     clean_prop_options = _dedupe_property_options(ctx.active_entity)
     account_code_options = get_account_code_options(ctx.active_entity)
+
+    render_pdf_source_panel(ctx, clean_prop_options)
 
     _render_quick_fix_bar(ctx, clean_prop_options, account_code_options)
     _render_review_sheet(ctx, counts, clean_prop_options, account_code_options)

@@ -19,6 +19,13 @@ from axiom_properties import is_portfolio_wide_code
 from axiom_rules import save_memorized_rule
 from axiom_traffic import evaluate_row_traffic_light
 from axiom_ui_ingestion_common import ReviewContext
+from axiom_ui_item_quick_add import (
+    editor_nonce,
+    inject_add_item_menu_script,
+    render_add_item_prompt,
+    replace_add_item_sentinel,
+    with_add_item_option,
+)
 
 
 def _render_review_sheet(
@@ -114,12 +121,14 @@ def _render_review_sheet(
         if s_c and s_c not in account_code_options:
             account_code_options.append(s_c)
 
+    editor_base_key = f"{key_prefix}_sheet_editor_{file_id}"
+    inject_add_item_menu_script()
     edited_view = st.data_editor(
         view_df,
         use_container_width=True,
         hide_index=False,
         num_rows="dynamic" if filter_mode.startswith("All") else "fixed",
-        key=f"{key_prefix}_sheet_editor_{file_id}_{filter_mode[:6]}",
+        key=f"{editor_base_key}_{filter_mode[:6]}_{editor_nonce(editor_base_key)}",
         column_config={
             "Status": st.column_config.TextColumn(
                 "Traffic Light Certainty",
@@ -132,10 +141,11 @@ def _render_review_sheet(
             "Amount": st.column_config.NumberColumn("Amount ($)", format="$%.2f", width="small"),
             "Account Code": st.column_config.SelectboxColumn(
                 "1. What is the Item?",
-                options=account_code_options,
+                options=with_add_item_option(account_code_options),
                 required=True,
                 width="medium",
-                help="Select the Item (e.g. Insurance, Loan Interest, Rent Income, Rates, Bodycorp, Accountant).",
+                help="Select the Item (e.g. Insurance, Loan Interest, Rent Income, Rates, Bodycorp, Accountant). "
+                "Pick '➕ Add new item…' at the top to type a new Item and save it to your list.",
             ),
             "Property": st.column_config.SelectboxColumn(
                 "2. Which Property?",
@@ -147,12 +157,31 @@ def _render_review_sheet(
         },
     )
 
+    def _apply_new_item(name: str) -> None:
+        # Keep the other unsaved grid edits (session only) and fill the flagged rows
+        merged = _merge_edited_rows(df, edited_view, filter_mode)
+        file_rec["df"] = replace_add_item_sentinel(merged, name)
+
+    render_add_item_prompt(edited_view, active_entity, editor_base_key, account_code_options, _apply_new_item)
+
     if st.button(
         "💾 Save & Confirm Checked Rows (Memorize as 🟢 100% Sure)",
         key=f"{key_prefix}_save_sheet_btn_{file_id}",
         type="primary",
     ):
         _save_confirmed_rows(ctx, edited_view, filter_mode, auto_memorize)
+
+
+def _merge_edited_rows(df: pd.DataFrame, edited_view: pd.DataFrame, filter_mode: str) -> pd.DataFrame:
+    """Apply the (possibly filtered) editor view back onto the file's full frame."""
+    if filter_mode.startswith("All"):
+        return edited_view[STANDARD_COLUMNS].copy().reset_index(drop=True)
+    new_full_df = df.copy()
+    for idx in edited_view.index:
+        if idx in new_full_df.index:
+            for col in STANDARD_COLUMNS:
+                new_full_df.loc[idx, col] = edited_view.loc[idx, col]
+    return new_full_df
 
 
 def _save_confirmed_rows(
@@ -167,14 +196,8 @@ def _save_confirmed_rows(
     file_rec = ctx.file_rec
     active_entity = ctx.active_entity
     active_tax_year = ctx.active_tax_year
-    if filter_mode.startswith("All"):
-        new_full_df = edited_view[STANDARD_COLUMNS].copy().reset_index(drop=True)
-    else:
-        new_full_df = df.copy()
-        for idx in edited_view.index:
-            if idx in new_full_df.index:
-                for col in STANDARD_COLUMNS:
-                    new_full_df.loc[idx, col] = edited_view.loc[idx, col]
+    # Rows still on '➕ Add new item…' (no name typed yet) are saved as Uncategorized
+    new_full_df = replace_add_item_sentinel(_merge_edited_rows(df, edited_view, filter_mode))
 
     # Auto-fill General / Portfolio for any row assigned a Portfolio-Wide Item
     for idx_r in new_full_df.index:

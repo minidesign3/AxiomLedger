@@ -42,6 +42,13 @@ from axiom_state import (
 )
 from axiom_traffic import compute_traffic_light_columns
 from axiom_ui_export_pack import render_accountant_export_panel
+from axiom_ui_item_quick_add import (
+    editor_nonce,
+    inject_add_item_menu_script,
+    render_add_item_prompt,
+    replace_add_item_sentinel,
+    with_add_item_option,
+)
 
 
 def render_dashboard_master_tab() -> None:
@@ -236,6 +243,8 @@ def _save_master_tab_edits(
     active_tax_year: str,
 ) -> None:
     """Writes data-editor edits back to the ledger and memorizes confirmed rows."""
+    # Rows still on '➕ Add new item…' (no name typed yet) are saved as Uncategorized
+    edited_master = replace_add_item_sentinel(edited_master)
     full_updated = work_master[STANDARD_COLUMNS].copy()
     for idx in edited_master.index:
         if idx not in full_updated.index:
@@ -263,6 +272,23 @@ def _save_master_tab_edits(
     st.rerun()
 
 
+def _apply_new_master_item(
+    work_master: pd.DataFrame,
+    edited_master: pd.DataFrame,
+    new_item: str,
+    active_entity: str,
+    active_tax_year: str,
+) -> None:
+    """Fill quick-added Item into flagged rows and persist the grid edits (no memorizing)."""
+    edited = replace_add_item_sentinel(edited_master, new_item)
+    full_updated = work_master[STANDARD_COLUMNS].copy()
+    for idx in edited.index:
+        if idx in full_updated.index:
+            for col in STANDARD_COLUMNS:
+                full_updated.loc[idx, col] = edited.loc[idx, col]
+    save_ledger_everywhere(full_updated, active_entity, active_tax_year)
+
+
 def _render_master_editor(
     active_entity: str,
     active_tax_year: str,
@@ -281,12 +307,14 @@ def _render_master_editor(
     all_prop_opts = list(dict.fromkeys([UNASSIGNED_PROPERTY] + properties_list + list(work_master["Property"].unique())))
     all_code_opts = list(dict.fromkeys(get_account_code_options(active_entity) + list(work_master["Account Code"].unique())))
 
+    editor_base_key = f"_master_editor_{active_entity}_{active_tax_year}"
+    inject_add_item_menu_script()
     edited_master = st.data_editor(
         view_master,
         use_container_width=True,
         hide_index=False,
         num_rows="fixed",
-        key=f"_master_editor_{active_entity}_{active_tax_year}_{master_filter[:6]}_{code_filter}_{prop_filter}",
+        key=f"{editor_base_key}_{master_filter[:6]}_{code_filter}_{prop_filter}_{editor_nonce(editor_base_key)}",
         column_config={
             "Status": st.column_config.TextColumn(
                 "Traffic Light Certainty",
@@ -297,9 +325,22 @@ def _render_master_editor(
             "Date": st.column_config.TextColumn("Date", width="small"),
             "Description": st.column_config.TextColumn("Full CSV Line Text (Payee | Particulars | Code | Reference)", width="large"),
             "Amount": st.column_config.NumberColumn("Amount ($)", format="$%.2f", width="small"),
-            "Account Code": st.column_config.SelectboxColumn("1. What is the Item?", options=all_code_opts, width="medium"),
+            "Account Code": st.column_config.SelectboxColumn(
+                "1. What is the Item?",
+                options=with_add_item_option(all_code_opts),
+                width="medium",
+                help="Pick '➕ Add new item…' at the top to type a new Item and save it to your list.",
+            ),
             "Property": st.column_config.SelectboxColumn("2. Which Property?", options=all_prop_opts, width="medium"),
         },
+    )
+
+    render_add_item_prompt(
+        edited_master,
+        active_entity,
+        editor_base_key,
+        all_code_opts,
+        lambda name: _apply_new_master_item(work_master, edited_master, name, active_entity, active_tax_year),
     )
 
     if st.button(

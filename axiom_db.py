@@ -410,6 +410,11 @@ def _delete_file_record_from_sqlite(file_id: str, delete_vault_file: bool = True
                         sidecar_md = Path(f"{vpath}.ocr.md")
                         if sidecar_md.exists() and sidecar_md.is_file():
                             sidecar_md.unlink()
+                        # PDF Source View sidecars (axiom_pdf_source.sidecar_paths)
+                        for suffix in (".source.json", ".extract.md"):
+                            hidden = vpath.parent / f".{vpath.name}{suffix}"
+                            if hidden.is_file():
+                                hidden.unlink()
                     except Exception:
                         pass
             conn.execute("DELETE FROM file_transactions WHERE file_id = ?", (file_id,))
