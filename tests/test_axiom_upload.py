@@ -84,7 +84,8 @@ def test_csv_upload_is_parsed_and_synced(env):
     assert "1 rows" in msg
     assert rec["bucket"] == "csv"
     assert rec["df"].iloc[0]["Description"] == "Coffee"
-    assert rec["note"] == ""
+    assert rec["note"].startswith("🟡 Bank CSV has no totals")  # no Balance column -> needs input
+    assert rec["proof"]["status"] == "needs_input" and rec["proof"]["net"] == -9.99
     assert env["files"] == [rec]
     assert env["calls"]["sync"] == 1
     assert env["calls"]["saved"][-1] is rec
@@ -107,7 +108,7 @@ def test_same_contents_under_new_name_is_not_imported(env, monkeypatch):
 
 def test_duplicate_upload_is_not_saved_twice(env):
     upload = _Upload("asb.csv", b"Date,Amount,Description\n2026-01-01,-9.99,Coffee\n")
-    existing = {"id": "f1", "name": "asb.csv", "signature": "", "bucket": "csv", "df": _frame([])}
+    existing = {"id": "f1", "name": "asb.csv", "bucket": "csv", "df": _frame([]), "raw_bytes": upload.getvalue()}
     env["files"].append(existing)
 
     ok, msg, rec = axiom_upload.ingest_uploaded_file_object(upload)
@@ -118,11 +119,56 @@ def test_duplicate_upload_is_not_saved_twice(env):
     assert env["calls"]["sync"] == 0
 
 
+def test_same_name_different_contents_is_imported_under_new_name(env):
+    existing = {"id": "f1", "name": "Export.csv", "bucket": "csv", "df": _frame([]), "raw_bytes": b"other bank"}
+    env["files"].append(existing)
+
+    ok, msg, rec = axiom_upload.ingest_uploaded_file_object(
+        _Upload("Export.csv", b"Date,Amount,Description\n2026-01-01,-9.99,Coffee\n")
+    )
+
+    assert ok is True and rec is not existing
+    assert rec["name"] == "Export (2).csv"
+    assert "saved as 'Export (2).csv'" in msg
+    assert env["files"] == [existing, rec]
+
+
+def test_overlapping_statement_warns_on_upload(env, monkeypatch):
+    toasts: list[str] = []
+    monkeypatch.setattr(axiom_upload.st, "toast", lambda msg: toasts.append(msg), raising=False)
+    monkeypatch.setattr(axiom_upload, "_read_bank_csv_bytes", lambda b: _frame([["2026-01-01", -9.99, "Coffee", "", ""]]))
+    older = {"id": "f1", "name": "jan-jun.csv", "bucket": "csv", "raw_bytes": b"older",
+             "df": _frame([["2026-01-01", -9.99, "Coffee", "", ""]])}
+    env["files"].append(older)
+
+    _ok, msg, _rec = axiom_upload.ingest_uploaded_file_object(_Upload("apr-dec.csv", b"newer"))
+
+    assert "appear in both" in msg and "jan-jun.csv" in msg
+    assert toasts and toasts[0].startswith("⚠️")
+
+
+def test_unreadable_amount_makes_red_note(env, monkeypatch):
+    def fake_normalize(df, **kw):
+        out = _frame([["2026-01-01", 0.0, "Typo row", "", ""]])
+        out.attrs["amount_issues"] = [{"raw": "1,234.5O", "date": "2026-01-01", "description": "Typo row"}]
+        return out
+
+    monkeypatch.setattr(axiom_upload, "normalize_financial_dataframe", fake_normalize)
+    _ok, _msg, rec = axiom_upload.ingest_uploaded_file_object(
+        _Upload("typo.csv", b"Date,Amount,Description\n2026-01-01,\"1,234.5O\",Typo row\n")
+    )
+
+    assert rec["note"].startswith("⚠️ Doesn't add up — All amounts readable")
+    assert "1,234.5O" in rec["note"]
+    assert rec["proof"]["status"] == "mismatch"
+
+
 def test_zero_row_csv_with_parse_warning_is_reingested(env):
     upload = _Upload("asb.csv", b"Date,Amount,Description\n2026-01-01,-9.99,Coffee\n")
     bad = {
         "id": "f0",
         "name": "asb.csv",
+        "signature": f"asb.csv::{len(upload.getvalue())}",
         "bucket": "csv",
         "df": pd.DataFrame(columns=STANDARD_COLUMNS),
         "note": "Saved to Vault (parse warning: boom)",
@@ -139,7 +185,7 @@ def test_zero_row_csv_with_parse_warning_is_reingested(env):
 
 def test_duplicate_screenshot_runs_ocr_when_pending(env, monkeypatch):
     ran = []
-    existing = {"id": "f2", "name": "shot.png", "bucket": "screenshots", "needs_ocr": True}
+    existing = {"id": "f2", "name": "shot.png", "bucket": "screenshots", "needs_ocr": True, "raw_bytes": b"png"}
     env["files"].append(existing)
     monkeypatch.setattr(
         axiom_upload, "run_ocr_on_screenshot_record", lambda rec, **kw: ran.append(rec) or (True, "ok", 1)

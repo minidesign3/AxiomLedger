@@ -1,0 +1,40 @@
+{
+  "source": "Bank CSV",
+  "status": "verified",
+  "method": "running balance",
+  "rows": 6,
+  "money_in": 1300.42,
+  "money_out": -1445.11,
+  "net": -144.69,
+  "first_date": "2025-04-02",
+  "last_date": "2025-04-30",
+  "opening": 2000.0,
+  "closing": 1855.31,
+  "account": "Kiwibank 38-9012-0123456-00",
+  "checks": [
+    {
+      "label": "Running balance (5 links, oldest first)",
+      "source": -794.69,
+      "imported": -794.69,
+      "ok": true
+    }
+  ],
+  "row_digest": "48260943ab7f50af",
+  "first_rows": [
+    [
+      "02/04/2025",
+      650.0,
+      "38-9012-0123456-00 | RENT 1 TEST ST | AP | SAMPLE TENANT"
+    ],
+    [
+      "05/04/2025",
+      -123.45,
+      "38-9012-0123456-00 | POWER APR | AP | SAMPLE POWER CO"
+    ],
+    [
+      "09/04/2025",
+      -1234.56,
+      "38-9012-0123456-00 | LOAN REPAYMENT | AP | SAMPLE BANK LOAN"
+    ]
+  ]
+}

@@ -88,6 +88,7 @@ def render_dashboard_setup_tab() -> None:
                             import_bank_transactions=import_tx_toggle,
                         )
                         st.session_state[f"_preview_codes_xlsx_{active_entity}"] = summary_res["parsed"]
+                        warn_unreadable_amounts(summary_res)
                         st.success(
                             f"Imported {summary_res['total_codes']} Items, "
                             f"{summary_res['total_properties']} Properties, and "
@@ -124,11 +125,21 @@ def render_dashboard_setup_tab() -> None:
                         import_bank_transactions=up_inc_tx,
                     )
                     total_rules += int(res["saved_rules"])
+                    warn_unreadable_amounts(res, tf.name)
                     total_codes += int(res["total_codes"])
                 st.success(
                     f"Extracted {total_codes} Items and memorized {total_rules} rules for {active_entity}!"
                 )
                 st.rerun()
+
+
+def warn_unreadable_amounts(result: dict, file_name: str = "") -> None:
+    """Toast (survives the rerun) when workbook bank rows had amounts that couldn't be read."""
+    issues = result.get("amount_issues") or []
+    if issues:
+        shown = ", ".join(f"'{i['raw']}' ({i['description'][:30]})" for i in issues[:3])
+        st.toast(f"{file_name + ': ' if file_name else ''}{len(issues)} amount(s) couldn't be read and "
+                 f"were imported as 0.00 — fix them in the ledger: {shown}", icon="⚠️")
 
 
 def render_dashboard_properties_tab() -> None:

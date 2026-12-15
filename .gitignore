@@ -73,4 +73,6 @@ logs/
 *.tsv
 *.parquet
 !fixtures/sanitized_*
+# Golden statements (synthetic or sanitized only — see axiom_golden.py) must be committed for CI
+!fixtures/sanitized_golden/*/input.*
 

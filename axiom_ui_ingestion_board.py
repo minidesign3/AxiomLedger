@@ -14,7 +14,19 @@ import streamlit as st
 from axiom_core import STANDARD_COLUMNS
 from axiom_db import _delete_file_record_from_sqlite
 from axiom_ingestion import get_file_red_counts, sync_entity_ledger_from_files
+from axiom_ui_verify_summary import render_verify_summary
 from axiom_upload import ingest_uploaded_file_object, run_ocr_on_screenshot_record
+from axiom_verify import (
+    ACCEPTED,
+    BLOCKING,
+    STATUS_COLOURS,
+    STATUS_LABELS,
+    UNCHECKED,
+    VERIFIED,
+    effective_status,
+)
+from axiom_verify import status_line as verify_line
+from axiom_verify_run import VERIFIABLE_BUCKETS
 
 
 def _render_bucket_header(col_title: str, col_subtitle: str, bucket_files: list) -> None:
@@ -94,10 +106,16 @@ def _file_status_style(
     tot_cnt = c_stats["total"]
 
     f_note = str(f_rec.get("note") or "")
+    proof = f_rec.get("proof") if isinstance(f_rec.get("proof"), dict) else None
+    verify_status = effective_status(proof, f_df) if proof else UNCHECKED
     if f_rec.get("needs_ocr"):
         border_color = "#3B82F6"
         status_line = "🕓 Saved in Vault · Click '🔍 Run AI OCR' or Open File"
-    elif f_note.startswith("⚠️"):
+    elif verify_status in BLOCKING:
+        # ❌ doesn't add up / changed since verified, 🟡 needs the statement balance
+        border_color = STATUS_COLOURS[verify_status]
+        status_line = verify_line(proof, f_df)
+    elif not proof and f_note.startswith("⚠️"):
         # PDF reconciliation warning (totals mismatch / unverified / unrecognised layout)
         border_color = "#B91C1C"
         status_line = f_note
@@ -123,8 +141,12 @@ def _file_status_style(
     else:
         border_color = "#3A3F4B"
         status_line = str(f_rec.get("note") or "0 rows — Click to inspect")
-    if f_note.startswith("✅") and tot_cnt > 0:
+    if verify_status in (VERIFIED, ACCEPTED) and tot_cnt > 0:
+        status_line = f"{status_line} · {STATUS_LABELS[verify_status]}"
+    elif not proof and f_note.startswith("✅") and tot_cnt > 0:
         status_line = f"{status_line} · ✅ Totals match statement"
+    elif not proof and bucket_key in VERIFIABLE_BUCKETS and tot_cnt > 0:
+        status_line = f"{status_line} · {STATUS_LABELS[UNCHECKED]}"
     return border_color, status_line
 
 
@@ -312,6 +334,7 @@ def _render_ingestion_board(
     files_list: list,
 ) -> None:
     """4-column ingestion board: CSV | PDF | Screenshots | Other."""
+    render_verify_summary(files_list, active_entity, active_tax_year, key_prefix)
     col_csv, col_pdf, col_shot, col_other = st.columns(4)
 
     bucket_configs = [

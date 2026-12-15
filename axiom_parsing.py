@@ -175,6 +175,26 @@ def parse_xlsx_without_openpyxl(file_bytes: bytes) -> dict[str, pd.DataFrame]:
 
     return sheets_dict
 
+def _carry_running_balance(bank_df: pd.DataFrame, file_bytes: bytes, ext: str) -> None:
+    """Give the coded-workbook rows the sheet's running balance so they can be verified.
+
+    Only when the workbook has one sheet with a Balance column whose rows line up
+    exactly (same order, same amounts) with the coded rows; otherwise nothing changes.
+    """
+    try:
+        sheets = pd.read_excel(io.BytesIO(file_bytes), sheet_name=None)
+    except Exception:
+        sheets = parse_xlsx_without_openpyxl(file_bytes) if ext == ".xlsx" else {}
+    frames = [normalize_financial_dataframe(df) for df in sheets.values() if isinstance(df, pd.DataFrame) and not df.empty]
+    frames = [f for f in frames if not f.empty]
+    if len(frames) != 1 or frames[0].attrs.get("balances") is None or len(frames[0]) != len(bank_df):
+        return
+    plain = pd.to_numeric(frames[0]["Amount"], errors="coerce").round(2).tolist()
+    coded = pd.to_numeric(bank_df["Amount"], errors="coerce").round(2).tolist()
+    if plain == coded:
+        bank_df.attrs["balances"] = frames[0].attrs["balances"]
+
+
 def extract_other_document_tables(file_bytes: bytes, filename: str) -> pd.DataFrame:
     """
     Extract financial tables from 'Other' formats:
@@ -193,6 +213,7 @@ def extract_other_document_tables(file_bytes: bytes, filename: str) -> pd.DataFr
             parsed_wb = parse_coded_workbook_sheets(file_bytes, filename=filename)
             bank_df = parsed_wb.get("combined_bank_df")
             if isinstance(bank_df, pd.DataFrame) and not bank_df.empty:
+                _carry_running_balance(bank_df, file_bytes, ext)
                 return bank_df
         except Exception:
             pass
@@ -206,7 +227,17 @@ def extract_other_document_tables(file_bytes: bytes, filename: str) -> pd.DataFr
                 norm_s = normalize_financial_dataframe(df)
                 if not norm_s.empty:
                     frames.append(norm_s)
-        return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+        if not frames:
+            return pd.DataFrame()
+        combined = pd.concat(frames, ignore_index=True)
+        # Keep the verification inputs (axiom_verify). A running balance only makes sense
+        # within one sheet, so balances are kept for single-sheet workbooks only.
+        combined.attrs = {
+            "amount_issues": [i for f in frames for i in (f.attrs.get("amount_issues") or [])],
+            "balances": frames[0].attrs.get("balances") if len(frames) == 1 else None,
+            "skipped_rows": sum(int(f.attrs.get("skipped_rows") or 0) for f in frames),
+        }
+        return combined
     if ext == ".ods":
         sheets = pd.read_excel(io.BytesIO(file_bytes), engine="odf", sheet_name=None)
         frames = [df for df in sheets.values() if isinstance(df, pd.DataFrame) and not df.empty]

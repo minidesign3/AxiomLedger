@@ -1,0 +1,33 @@
+{
+  "source": "Bank CSV",
+  "status": "needs_input",
+  "method": "",
+  "rows": 6,
+  "money_in": 1300.42,
+  "money_out": -1445.11,
+  "net": -144.69,
+  "first_date": "2025-04-02",
+  "last_date": "2025-04-30",
+  "opening": null,
+  "closing": null,
+  "account": "Westpac 03-0123-0456789-00",
+  "checks": [],
+  "row_digest": "8e85fee365f5f9d9",
+  "first_rows": [
+    [
+      "02/04/2025",
+      650.0,
+      "SAMPLE TENANT | PART | REF0 | AC0 | RENT 1 TEST ST"
+    ],
+    [
+      "05/04/2025",
+      -123.45,
+      "SAMPLE POWER CO | PART | REF1 | AC1 | POWER APR"
+    ],
+    [
+      "09/04/2025",
+      -1234.56,
+      "SAMPLE BANK LOAN | PART | REF2 | AC2 | LOAN REPAYMENT"
+    ]
+  ]
+}

@@ -16,6 +16,7 @@ every module under the 500-line cap. ``utils.py`` re-exports everything.
 from __future__ import annotations
 
 import io
+import json
 import time
 import zipfile
 from datetime import datetime
@@ -55,6 +56,15 @@ from axiom_state import get_active_entity, get_active_tax_year, init_workspace_s
 from axiom_vault import get_vault_dir
 
 
+def _load_proof(raw: object) -> dict | None:
+    """Stored verification proof (axiom_verify) or None when the file isn't verified yet."""
+    try:
+        value = json.loads(str(raw or "")) if raw else None
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
 def _load_uploaded_files_from_sqlite(entity: str, tax_year: str) -> list[dict[str, object]]:
     """Load all persisted uploaded file records and their DataFrames for `(entity, tax_year)` from SQLite."""
     _ensure_sqlite_schema()
@@ -64,7 +74,7 @@ def _load_uploaded_files_from_sqlite(entity: str, tax_year: str) -> list[dict[st
             file_rows = conn.execute(
                 """
                 SELECT file_id, name, signature, bucket, vault_path, mime_type,
-                       uploaded_at, needs_ocr, note
+                       uploaded_at, needs_ocr, note, proof_json, account
                 FROM uploaded_files
                 WHERE entity = ? AND tax_year = ?
                 ORDER BY sort_order ASC, rowid ASC
@@ -125,6 +135,8 @@ def _load_uploaded_files_from_sqlite(entity: str, tax_year: str) -> list[dict[st
                         "mime_type": str(frow["mime_type"] or ""),
                         "needs_ocr": bool(frow["needs_ocr"]),
                         "note": str(frow["note"] or ""),
+                        "proof": _load_proof(frow["proof_json"]),
+                        "account": str(frow["account"] or ""),
                     }
                 )
 

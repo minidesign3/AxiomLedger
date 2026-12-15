@@ -1,0 +1,70 @@
+{
+  "source": "PM Folio Summary",
+  "status": "verified",
+  "method": "statement totals",
+  "rows": 5,
+  "money_in": 1080.0,
+  "money_out": -330.0,
+  "net": 750.0,
+  "first_date": "2026-03-31",
+  "last_date": "2026-03-31",
+  "opening": null,
+  "closing": null,
+  "account": "",
+  "checks": [
+    {
+      "label": "Statement total: Subtotal 1 Test Street, Sampletown money in",
+      "source": 1080.0,
+      "imported": 1080.0,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Subtotal 1 Test Street, Sampletown money out",
+      "source": 200.0,
+      "imported": 200.0,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Subtotal 2 Example Road, Sampletown money in",
+      "source": 0.0,
+      "imported": 0.0,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Subtotal 2 Example Road, Sampletown money out",
+      "source": 130.0,
+      "imported": 130.0,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Total money in",
+      "source": 1080.0,
+      "imported": 1080.0,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Total money out",
+      "source": 330.0,
+      "imported": 330.0,
+      "ok": true
+    }
+  ],
+  "row_digest": "e1e2f7930ad934ad",
+  "first_rows": [
+    [
+      "2026-03-31",
+      -200.0,
+      "PM Folio Summary: Council Rates | GST incl $26.09 | Annual total"
+    ],
+    [
+      "2026-03-31",
+      1000.0,
+      "PM Folio Summary: Rental Income Received | Annual total"
+    ],
+    [
+      "2026-03-31",
+      80.0,
+      "PM Folio Summary: Water Usage Paid by Tenant | GST incl $10.43 | Annual total"
+    ]
+  ]
+}

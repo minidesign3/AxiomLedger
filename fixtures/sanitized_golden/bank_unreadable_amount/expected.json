@@ -1,0 +1,41 @@
+{
+  "source": "Bank CSV",
+  "status": "mismatch",
+  "method": "running balance",
+  "rows": 2,
+  "money_in": 100.0,
+  "money_out": 0.0,
+  "net": 100.0,
+  "first_date": "2025-04-01",
+  "last_date": "2025-04-02",
+  "opening": 0.0,
+  "closing": 1334.5,
+  "account": "",
+  "checks": [
+    {
+      "label": "All amounts readable",
+      "source": null,
+      "imported": null,
+      "ok": false
+    },
+    {
+      "label": "Running balance (1 links, oldest first)",
+      "source": 1234.5,
+      "imported": 0.0,
+      "ok": false
+    }
+  ],
+  "row_digest": "091e082a9fdcbe92",
+  "first_rows": [
+    [
+      "01/04/2025",
+      100.0,
+      "Deposit"
+    ],
+    [
+      "02/04/2025",
+      0.0,
+      "Typo row"
+    ]
+  ]
+}

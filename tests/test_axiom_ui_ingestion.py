@@ -260,8 +260,9 @@ def _patch_pipeline(monkeypatch, fake: FakeSt, files: list[dict], calls: dict) -
         "render_property_loans_block",
         lambda **k: calls.setdefault("loans", []).append(k) or fake.markdown("LOANS"),
     )
-    monkeypatch.setattr(pipeline, "classify_upload_bucket", lambda n: "screenshots")
-    monkeypatch.setattr(pipeline, "ingest_uploaded_file_object", lambda *a, **k: (True, "", None))
+    monkeypatch.setattr(
+        pipeline, "render_import_wizard", lambda e, y, k: calls.setdefault("wizard", []).append((e, y, k))
+    )
 
 
 def test_pipeline_renders_step1_and_step2_loans(monkeypatch) -> None:
@@ -271,7 +272,8 @@ def test_pipeline_renders_step1_and_step2_loans(monkeypatch) -> None:
 
     log = run_render(pipeline.render_entity_ingestion_pipeline, fake, ENTITY, YEAR, "ing", True)
 
-    assert any("STEP 1 // AUTOMATIC 4-COLUMN FILE TABLE" in t for t in texts(log, "markdown"))
+    assert any("IMPORTED FILES" in t for t in texts(log, "markdown"))
+    assert calls["wizard"] == [(ENTITY, YEAR, "ing")]
     assert calls["loans"][0]["key_prefix"] == "ing_front_loans"
     assert calls["loans"][0]["show_page_title"] is False
     assert "LOANS" in texts(log, "markdown")

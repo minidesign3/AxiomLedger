@@ -25,9 +25,11 @@ from axiom_rules import save_memorized_rule
 from axiom_state import format_tax_year_period
 from axiom_traffic import is_row_red_or_unsure
 from axiom_ui_components import render_property_editor_widget
+from axiom_ui_history import render_account_field, render_change_history
 from axiom_ui_ingestion_common import ReviewContext
 from axiom_ui_ingestion_review_sheet import _render_review_sheet
 from axiom_ui_pdf_source import render_pdf_source_panel
+from axiom_ui_verify import render_verification_panel
 from axiom_upload import run_ocr_on_screenshot_record
 
 
@@ -50,6 +52,9 @@ def _render_full_page_file_reviewer(
     """
     ctx = _build_review_context(file_rec, active_entity, active_tax_year, key_prefix)
     _render_review_header(ctx)
+    render_verification_panel(ctx)
+    render_account_field(ctx)
+    render_change_history(ctx)
 
     counts = get_file_red_counts(ctx.df, entity=ctx.active_entity)
     _render_review_metrics(counts)
@@ -169,15 +174,7 @@ def _render_review_header(ctx: ReviewContext) -> None:
 
     st.markdown('<div class="axiom-divider" style="margin: 0.65rem 0;"></div>', unsafe_allow_html=True)
 
-    # PDF reconciliation result (rows vs the statement's own printed totals)
-    pdf_note = str(file_rec.get("note") or "")
-    if file_rec.get("bucket") == "pdf" and pdf_note:
-        if pdf_note.startswith("⚠️"):
-            st.error(pdf_note)
-        elif pdf_note.startswith("✅"):
-            st.success(pdf_note)
-        else:
-            st.caption(pdf_note)
+    # Verification result (✅/🟡/❌) is rendered by axiom_ui_verify below the header.
 
     # If this is a Screenshot, show image preview, OCR button & saved .ocr.md sidecar right at top
     if file_rec.get("bucket") == "screenshots" and file_rec.get("raw_bytes"):

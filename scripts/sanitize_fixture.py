@@ -3,7 +3,7 @@
 Deterministic, offline fixture sanitizer for AxiomLedger.
 Uses Python 3 standard library only (zero network calls).
 
-Reads a JSON, HTML, or CSV file and writes a scrubbed copy to:
+Reads a JSON, HTML, CSV or PDF (scripts/sanitize_pdf.py) file and writes a scrubbed copy to:
   fixtures/sanitized_<original_filename>
 """
 
@@ -34,6 +34,10 @@ STREET_RE = re.compile(
     r"\.?(?:[ ]*,?[ ]*(?:Apt|Suite|Ste|Unit|#)[ ]*[A-Za-z0-9-]+)?(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
+# NZ bank account numbers (bank-branch-account-suffix): bank prefix kept, rest masked
+NZ_ACCOUNT_RE = re.compile(r"(?<![0-9])([0-9]{2})([- ])[0-9]{4}\2[0-9]{6,8}\2[0-9]{2,3}(?![0-9])")
+# ASB CSV preamble: "Bank 12; Branch 3011; Account 0123456-50"
+ASB_PREAMBLE_RE = re.compile(r"(Bank\s*[0-9]{2}\s*;\s*Branch\s*)[0-9]{4}(\s*;\s*Account\s*)[0-9]{6,8}-[0-9]{2,3}", re.I)
 ACCT_NUM_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:acct|account|loan|routing|iban|card)[ #:_-]*([0-9]{4,17})(?![A-Za-z0-9])",
     re.IGNORECASE,
@@ -118,6 +122,10 @@ class DeterministicMasker:
         idx = self._next_index("account", raw)
         return f"ACCT_{idx:03d}"
 
+    def token_nz_tail(self, raw: str) -> str:
+        idx = self._next_index("nz_account", raw)
+        return f"99{idx:05d}"  # '99' prefix marks an already-masked number (see ACCT_NUM_RE below)
+
     def token_int(self, category: str, raw: int) -> int:
         idx = self._next_index(category, str(raw))
         return 900000 + idx
@@ -125,12 +133,19 @@ class DeterministicMasker:
     def scrub_inline_text(self, text: str) -> str:
         if not text:
             return text
-        out = EMAIL_RE.sub(lambda m: self.token_email(m.group(0)), text)
+        out = ASB_PREAMBLE_RE.sub(lambda m: f"{m.group(1)}9999{m.group(2)}{self.token_nz_tail(m.group(0))}-00", text)
+        out = NZ_ACCOUNT_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}9999{m.group(2)}"
+                                f"{self.token_nz_tail(m.group(0))}{m.group(2)}00", out)
+        out = EMAIL_RE.sub(lambda m: self.token_email(m.group(0)), out)
         out = SSN_RE.sub(lambda m: self.token_tax_id(m.group(0)), out)
         out = EIN_RE.sub(lambda m: self.token_tax_id(m.group(0)), out)
         out = PHONE_RE.sub(lambda m: self.token_phone(m.group(0)), out)
         out = STREET_RE.sub(lambda m: self.token_address(m.group(0)), out)
-        out = ACCT_NUM_RE.sub(lambda m: self.token_account(m.group(1)), out)
+        out = ACCT_NUM_RE.sub(
+            lambda m: m.group(0) if (m.group(1).startswith("99") and len(m.group(1)) == 7)
+            else self.token_account(m.group(1)),
+            out,
+        )
         return out
 
     def scrub_field(self, key: str, value: Any) -> Any:
@@ -261,7 +276,8 @@ def sanitize_csv_text(raw_text: str, masker: DeterministicMasker) -> str:
     headers = rows[0]
     out_buf = io.StringIO()
     writer = csv.writer(out_buf, dialect=dialect, lineterminator=chr(10))
-    writer.writerow(headers)
+    # The first row may be a bank preamble line (e.g. ASB's account line), not column names.
+    writer.writerow([masker.scrub_inline_text(h) for h in headers])
 
     for row in rows[1:]:
         scrubbed_row = []
@@ -271,6 +287,9 @@ def sanitize_csv_text(raw_text: str, masker: DeterministicMasker) -> str:
         writer.writerow(scrubbed_row)
 
     return out_buf.getvalue()
+
+
+KEEP_EXTRA: set[str] = set()
 
 
 def sanitize_file(input_path: Path, output_dir: Path | None = None) -> Path:
@@ -284,9 +303,14 @@ def sanitize_file(input_path: Path, output_dir: Path | None = None) -> Path:
     out_name = f"sanitized_{input_path.name}"
     out_path = fixtures_dir / out_name
 
+    suffix = input_path.suffix.lower()
+    if suffix == ".pdf":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from sanitize_pdf import sanitize_pdf_file
+
+        return sanitize_pdf_file(input_path, fixtures_dir, KEEP_EXTRA)
     raw_text = input_path.read_text(encoding="utf-8")
     masker = DeterministicMasker()
-    suffix = input_path.suffix.lower()
 
     if suffix == ".json":
         data = json.loads(raw_text)
@@ -300,7 +324,7 @@ def sanitize_file(input_path: Path, output_dir: Path | None = None) -> Path:
     elif suffix == ".csv":
         out_text = sanitize_csv_text(raw_text, masker)
     else:
-        raise ValueError(f"Unsupported file type '{suffix}'. Supported: .json, .html, .htm, .csv")
+        raise ValueError(f"Unsupported file type '{suffix}'. Supported: .json, .html, .htm, .csv, .pdf")
 
     out_path.write_text(out_text, encoding="utf-8")
     return out_path
@@ -310,7 +334,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Scrub PII/financial/medical fields into fixtures/sanitized_<filename>."
     )
-    parser.add_argument("input_file", help="Path to input .json, .html, or .csv file")
+    parser.add_argument("input_file", help="Path to input .json, .html, .csv or .pdf file")
+    parser.add_argument("--keep", nargs="*", default=[], help="PDF only: extra layout words to keep as-is")
     parser.add_argument(
         "--output-dir",
         default=None,
@@ -318,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    KEEP_EXTRA.update(args.keep)
     out_dir = Path(args.output_dir) if args.output_dir else None
     out_path = sanitize_file(Path(args.input_file), output_dir=out_dir)
     print(f"Wrote sanitized fixture: {out_path}")

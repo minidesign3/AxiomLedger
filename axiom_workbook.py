@@ -19,11 +19,21 @@ from pathlib import Path
 import pandas as pd
 
 from axiom_account_codes import detect_property_from_text
+from axiom_amounts import parse_amount
 from axiom_core import STANDARD_COLUMNS, UNASSIGNED_PROPERTY
 from axiom_dataframe import _clean_amount_series, _dedupe_column_names
 from axiom_parsing import parse_xlsx_without_openpyxl
 from axiom_properties import PORTFOLIO_WIDE_CATEGORIES
 from axiom_state import get_active_entity
+
+
+def _unreadable_amounts(row: pd.Series, debit_col, credit_col, amt_col) -> str:
+    """Original text of the amount cell(s) this row's amount came from that aren't clean numbers."""
+    if debit_col and credit_col:
+        cols = [debit_col, credit_col]
+    else:
+        cols = [c for c in (amt_col, debit_col, credit_col) if c][:1]
+    return " / ".join(str(row.get(c)).strip() for c in cols if parse_amount(row.get(c)) is None)
 
 
 def parse_coded_workbook_sheets(
@@ -71,6 +81,7 @@ def parse_coded_workbook_sheets(
     payee_stats: dict[str, dict[str, object]] = {}
     sheet_records: list[dict[str, object]] = []
     all_normalized_frames: list[pd.DataFrame] = []
+    amount_issue_rows: list[dict[str, str]] = []  # bank-sheet amounts that couldn't be read
 
     noise_codes = {
         "",
@@ -277,6 +288,9 @@ def parse_coded_workbook_sheets(
             elif raw_date and " 00:00:00" in raw_date:
                 raw_date = raw_date.replace(" 00:00:00", "").strip()
             raw_payee = "" if (payee_col is None or pd.isna(row.get(payee_col))) else str(row.get(payee_col)).strip()
+            bad_amount = _unreadable_amounts(row, debit_col, credit_col, amt_col)
+            if bad_amount and not is_eoy_sheet:
+                amount_issue_rows.append({"raw": bad_amount, "date": raw_date, "description": raw_payee or sheet_name})
 
             hint_parts = [
                 str(row.get(hc)).strip()
@@ -416,6 +430,8 @@ def parse_coded_workbook_sheets(
         else pd.DataFrame(columns=STANDARD_COLUMNS)
     )
 
+    # Read by axiom_verify (via the upload) so unreadable amounts fail the figures check.
+    combined_bank_df.attrs["amount_issues"] = amount_issue_rows
     return {
         "account_codes": sorted(discovered_codes, key=lambda s: s.lower()),
         "properties": sorted(discovered_properties, key=lambda s: s.lower()),

@@ -81,7 +81,7 @@ _LAYOUT_NAMES = {
 def attach_check(df: pd.DataFrame, layout: str, checks: list[Check]) -> pd.DataFrame:
     """Record the layout and reconciliation checks on ``df.attrs`` for the caller's note."""
     failed = [c for c in checks if abs(c[1] - c[2]) >= 0.005]
-    df.attrs[CHECK_ATTR] = {"layout": layout, "checks": len(checks), "failed": failed}
+    df.attrs[CHECK_ATTR] = {"layout": layout, "checks": len(checks), "failed": failed, "all": list(checks)}
     return df
 
 

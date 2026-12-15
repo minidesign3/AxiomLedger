@@ -18,6 +18,17 @@ import re
 import pandas as pd
 
 from axiom_account_codes import detect_property_from_text
+from axiom_amounts import (
+    AMOUNT_ISSUES_ATTR,
+    BALANCES_ATTR,
+    SKIPPED_ROWS_ATTR,
+    _contains_phrase,
+    _header_words,
+    amount_issues,
+    find_balance_column,
+    parse_amount,
+    to_cents,
+)
 from axiom_categorization import apply_rule_categorization
 from axiom_core import (
     DEFAULT_CUSTOM_ACCOUNT_CODES,
@@ -65,32 +76,16 @@ def export_xero_master_csv(df: pd.DataFrame, jurisdiction: str | None = None) ->
     return export_df.to_csv(index=False, encoding="utf-8").encode("utf-8")
 
 def _clean_amount_series(series: pd.Series) -> pd.Series:
-    """Normalize currency/amount strings (including parentheses negatives) into floats."""
-    def _parse_val(val):
-        if pd.isna(val):
-            return 0.0
-        if isinstance(val, (int, float)):
-            return float(val)
-        text = str(val).strip()
-        if not text:
-            return 0.0
-        is_negative = False
-        if text.startswith("(") and text.endswith(")"):
-            is_negative = True
-            text = text[1:-1]
-        elif text.endswith("-"):
-            is_negative = True
-            text = text[:-1]
-        cleaned = re.sub(r"[^0-9.\-]", "", text)
-        if cleaned in ("", "-", ".", "-."):
-            return 0.0
-        try:
-            num = float(cleaned)
-            return -abs(num) if is_negative else num
-        except ValueError:
-            return 0.0
+    """Normalize currency/amount strings (including parentheses negatives) into cent-exact floats.
 
-    return series.apply(_parse_val)
+    Text that isn't a clean number becomes 0.0 (never a "cleaned up" different
+    number); use :func:`axiom_amounts.amount_issues` to report those values.
+    """
+    def _parse_val(val):
+        parsed = parse_amount(val)
+        return 0.0 if parsed is None else parsed
+
+    return series.apply(_parse_val).astype(float)
 
 def _dedupe_column_names(raw_cols: list[object]) -> list[str]:
     """Convert raw header cell values into stripped, deduplicated string column names."""
@@ -204,15 +199,18 @@ def normalize_financial_dataframe(df: pd.DataFrame) -> pd.DataFrame:
         key = str(col).strip().lower()
         col_lookup.setdefault(key, []).append(col)
 
-    def _find_first_col(candidates: list[str]) -> str | None:
+    def _find_first_col(candidates: list[str], skip_words: tuple[str, ...] = ()) -> str | None:
         # 1. Exact case-insensitive match in candidate priority order
         for cand in candidates:
             if cand in col_lookup and col_lookup[cand]:
                 return col_lookup[cand][0]
-        # 2. Substring fallback in column order
+        # 2. Whole-word fallback in column order ("Debit Amount", "Money In (NZD)").
+        # Never a bare substring: "cr" must not match "Description", "dr" not "Address".
         for col in work_df.columns:
-            col_lower = str(col).strip().lower()
-            if any(cand in col_lower for cand in candidates):
+            words = _header_words(col)
+            if any(w in words for w in skip_words):
+                continue
+            if any(_contains_phrase(words, cand) for cand in candidates if len(cand) > 2):
                 return col
         return None
 
@@ -228,14 +226,29 @@ def normalize_financial_dataframe(df: pd.DataFrame) -> pd.DataFrame:
         date_series = pd.Series([""] * len(work_df), index=work_df.index, dtype="object")
 
     # 2. Amount Mapping (Single Amount vs Separate Debit & Credit)
-    debit_col = _find_first_col(["debit", "debits", "debit amount", "withdrawal", "withdrawals", "money out", "dr"])
-    credit_col = _find_first_col(["credit", "credits", "credit amount", "deposit", "deposits", "money in", "cr"])
-    amount_col = _find_first_col(["amount", "transaction amount", "net amount", "amt", "value", "total"])
+    money_skip = ("date", "balance", "bal", "rate", "fx", "exchange")
+    debit_col = _find_first_col(["debit", "debits", "debit amount", "withdrawal", "withdrawals", "money out", "dr"], money_skip)
+    credit_col = _find_first_col(["credit", "credits", "credit amount", "deposit", "deposits", "money in", "cr"], money_skip)
+    amount_col = _find_first_col(["amount", "transaction amount", "net amount", "amt", "value", "total"], money_skip)
+    if debit_col is not None and credit_col is not None and debit_col != credit_col:
+        money_cols = [debit_col, credit_col]
+    else:
+        money_cols = [c for c in (amount_col, debit_col, credit_col) if c is not None][:1]
+    bad_amounts = {idx for col in money_cols for idx, _ in amount_issues(work_df[col])}
+    bad_amount_rows = [
+        (idx, " / ".join(str(work_df.at[idx, c]).strip() for c in money_cols if parse_amount(work_df.at[idx, c]) is None))
+        for idx in sorted(bad_amounts)
+    ]
+
+    balance_col = find_balance_column(list(work_df.columns))
+    balance_vals = (
+        [parse_amount(v) for v in work_df[balance_col]] if balance_col is not None else [None] * len(work_df)
+    )
 
     if debit_col is not None and credit_col is not None and debit_col != credit_col:
         debit_vals = _clean_amount_series(work_df[debit_col]).abs()
         credit_vals = _clean_amount_series(work_df[credit_col]).abs()
-        amount_series = credit_vals - debit_vals
+        amount_series = (credit_vals - debit_vals).map(to_cents)
         cols_to_drop = [c for c in (debit_col, credit_col) if c in work_df.columns]
         work_df = work_df.drop(columns=cols_to_drop, errors="ignore")
     elif amount_col is not None:
@@ -407,7 +420,7 @@ def normalize_financial_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     normalized = pd.DataFrame(
         {
             "Date": date_series,
-            "Amount": amount_series.astype(float),
+            "Amount": amount_series.astype(float).map(to_cents),
             "Description": description_series,
             "Property": prop_series,
             "Account Code": acct_series,
@@ -426,9 +439,18 @@ def normalize_financial_dataframe(df: pd.DataFrame) -> pd.DataFrame:
             return False
         return True
 
+    issues = [
+        {"raw": raw, "date": str(date_series.at[idx]), "description": str(description_series.at[idx])}
+        for idx, raw in bad_amount_rows
+    ]
     valid_mask = normalized.apply(_is_valid_transaction_row, axis=1)
-    normalized = normalized[valid_mask].reset_index(drop=True)
-    return normalized[STANDARD_COLUMNS]
+    kept_balances = [b for b, keep in zip(balance_vals, valid_mask.tolist(), strict=True) if keep]
+    normalized = normalized[valid_mask].reset_index(drop=True)[STANDARD_COLUMNS]
+    # Read by axiom_upload / axiom_verify right after normalising (attrs don't survive categorization).
+    normalized.attrs[AMOUNT_ISSUES_ATTR] = issues
+    normalized.attrs[BALANCES_ATTR] = kept_balances if balance_col is not None else None
+    normalized.attrs[SKIPPED_ROWS_ATTR] = len(df) - len(normalized)
+    return normalized
 
 def standardize_ledger_dataframe(
     raw_df: pd.DataFrame,

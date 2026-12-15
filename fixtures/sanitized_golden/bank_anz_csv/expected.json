@@ -1,0 +1,33 @@
+{
+  "source": "Bank CSV",
+  "status": "needs_input",
+  "method": "",
+  "rows": 6,
+  "money_in": 1300.42,
+  "money_out": -1445.11,
+  "net": -144.69,
+  "first_date": "2025-04-02",
+  "last_date": "2025-04-30",
+  "opening": null,
+  "closing": null,
+  "account": "ANZ 01-0123-0456789-00",
+  "checks": [],
+  "row_digest": "503bdba33cfa153c",
+  "first_rows": [
+    [
+      "02/04/2025",
+      650.0,
+      "RENT 1 TEST ST | INV0 | REF0 | SAMPLE TENANT | Payment"
+    ],
+    [
+      "05/04/2025",
+      -123.45,
+      "POWER APR | INV1 | REF1 | SAMPLE POWER CO | Payment"
+    ],
+    [
+      "09/04/2025",
+      -1234.56,
+      "LOAN REPAYMENT | INV2 | REF2 | SAMPLE BANK LOAN | Payment"
+    ]
+  ]
+}

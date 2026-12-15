@@ -46,6 +46,32 @@ be the same objects as `utils.<name>` whether `utils` or the module is imported
 first — catches circular-import mistakes), and `pytest`. Ship only on
 `GATE PASSED`.
 
+## Changing how figures are read (golden statements)
+
+Every change to parsing, normalising or verification must keep the **golden
+statements** passing (`tests/test_golden.py`, also in CI): real-shaped files in
+`fixtures/sanitized_golden/<case>/` with their known-correct result.
+
+```bash
+python scripts/golden.py                      # check all cases, plain-words diff on failure
+python scripts/golden.py --update CASE        # intended change: rewrite expected.json, review the diff
+python scripts/make_synthetic_goldens.py      # regenerate the synthetic inputs
+```
+
+Adding a real layout (e.g. a new bank or property manager):
+
+```bash
+python scripts/sanitize_fixture.py ~/Downloads/statement.pdf        # -> fixtures/sanitized_statement.pdf
+python scripts/golden.py --add fixtures/sanitized_statement.pdf --name westpac_2026
+```
+
+Check the kept-words list the sanitizer prints, and compare the totals that
+`--add` prints with the totals printed on the real statement before committing.
+A new statement layout only counts as ✅ once it records its own total check
+(`attach_check`), and `test_every_known_pdf_layout_has_a_verified_golden`
+fails until it has a golden case. `tests/test_randomized_statements.py` must
+also stay green: imported totals equal source totals, and damage is caught.
+
 ## Circular-import rule
 
 A module that `utils.py` imports at its own import time, but which itself needs a

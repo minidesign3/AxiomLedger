@@ -1,0 +1,46 @@
+{
+  "source": "PM Financial Year Statement",
+  "status": "verified",
+  "method": "statement totals",
+  "rows": 3,
+  "money_in": 5000.0,
+  "money_out": -500.0,
+  "net": 4500.0,
+  "first_date": "2026-03-31",
+  "last_date": "2026-03-31",
+  "opening": null,
+  "closing": null,
+  "account": "",
+  "checks": [
+    {
+      "label": "Statement total: Net Position 1 Test Street, Sampletown 1010 money in",
+      "source": 5000.0,
+      "imported": 5000.0,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Net Position 1 Test Street, Sampletown 1010 money out",
+      "source": 500.0,
+      "imported": 500.0,
+      "ok": true
+    }
+  ],
+  "row_digest": "a852dbe5232dc3a2",
+  "first_rows": [
+    [
+      "2026-03-31",
+      5000.0,
+      "PM Financial Year: Rent | Annual total"
+    ],
+    [
+      "2026-03-31",
+      -100.0,
+      "PM Financial Year: Appliance Repairs | GST incl $13.04 | Annual total"
+    ],
+    [
+      "2026-03-31",
+      -400.0,
+      "PM Financial Year: Management Fee | GST incl $52.17 | Annual total"
+    ]
+  ]
+}

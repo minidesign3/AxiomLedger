@@ -18,6 +18,7 @@ Only the single, canonical persistence layer lives here; the legacy duplicate
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 from datetime import datetime
@@ -25,6 +26,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from axiom_audit_store import ensure_audit_schema, log_file_deleted, write_rows
 from axiom_core import STANDARD_COLUMNS, UNASSIGNED_PROPERTY
 
 # --- Storage locations -------------------------------------------------------
@@ -226,6 +228,16 @@ def _ensure_sqlite_schema() -> None:
             for col_name, col_def in loan_migrations:
                 if col_name not in existing_loan_cols:
                     conn.execute(f"ALTER TABLE property_loans ADD COLUMN {col_name} {col_def}")
+            existing_file_cols = {
+                str(r["name"]) for r in conn.execute("PRAGMA table_info(uploaded_files)").fetchall()
+            }
+            if "proof_json" not in existing_file_cols:
+                # Verification proof per file (axiom_verify); '' = not verified yet.
+                conn.execute("ALTER TABLE uploaded_files ADD COLUMN proof_json TEXT NOT NULL DEFAULT ''")
+            if "account" not in existing_file_cols:
+                # Bank account the statement belongs to (axiom_account_detect); '' = unknown.
+                conn.execute("ALTER TABLE uploaded_files ADD COLUMN account TEXT NOT NULL DEFAULT ''")
+            ensure_audit_schema(conn)  # audit_log + permanent row ids (axiom_audit_store)
         _SCHEMA_READY.set()
 
 
@@ -322,6 +334,8 @@ def _save_file_record_to_sqlite(
     uploaded_at = str(record.get("uploaded_at", datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
     needs_ocr = 1 if record.get("needs_ocr") else 0
     note = str(record.get("note", ""))
+    proof = record.get("proof")
+    proof_json = json.dumps(proof) if isinstance(proof, dict) else ""
     df: pd.DataFrame = record.get("df", pd.DataFrame(columns=STANDARD_COLUMNS))
 
     with _DB_LOCK:
@@ -330,8 +344,8 @@ def _save_file_record_to_sqlite(
                 """
                 INSERT INTO uploaded_files (
                     file_id, entity, tax_year, name, signature, bucket,
-                    vault_path, mime_type, uploaded_at, needs_ocr, note, sort_order
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    vault_path, mime_type, uploaded_at, needs_ocr, note, sort_order, proof_json, account
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(file_id) DO UPDATE SET
                     entity = excluded.entity,
                     tax_year = excluded.tax_year,
@@ -342,7 +356,9 @@ def _save_file_record_to_sqlite(
                     mime_type = excluded.mime_type,
                     needs_ocr = excluded.needs_ocr,
                     note = excluded.note,
-                    sort_order = excluded.sort_order
+                    sort_order = excluded.sort_order,
+                    proof_json = excluded.proof_json,
+                    account = excluded.account
                 """,
                 (
                     file_id,
@@ -357,37 +373,12 @@ def _save_file_record_to_sqlite(
                     needs_ocr,
                     note,
                     int(sort_order or 0),
+                    proof_json,
+                    str(record.get("account") or ""),
                 ),
             )
-            conn.execute("DELETE FROM file_transactions WHERE file_id = ?", (file_id,))
-            if isinstance(df, pd.DataFrame) and not df.empty:
-                clean_df = df.reindex(columns=STANDARD_COLUMNS).copy()
-                rows_to_insert = []
-                for idx, r in clean_df.reset_index(drop=True).iterrows():
-                    amt_val = 0.0
-                    try:
-                        amt_val = float(r.get("Amount", 0.0) or 0.0)
-                    except Exception:
-                        amt_val = 0.0
-                    rows_to_insert.append(
-                        (
-                            file_id,
-                            int(idx),
-                            str(r.get("Date", "") or "").strip(),
-                            amt_val,
-                            str(r.get("Description", "") or "").strip(),
-                            str(r.get("Property", UNASSIGNED_PROPERTY) or UNASSIGNED_PROPERTY).strip(),
-                            str(r.get("Account Code", "Uncategorized") or "Uncategorized").strip(),
-                        )
-                    )
-                conn.executemany(
-                    """
-                    INSERT INTO file_transactions (
-                        file_id, row_index, tx_date, amount, description, property, account_code
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    rows_to_insert,
-                )
+            # Rows keep a permanent id + their imported values; every change is logged.
+            write_rows(conn, file_id, df, {"entity": entity, "tax_year": tax_year, "file_name": fname})
 
 
 def _delete_file_record_from_sqlite(file_id: str, delete_vault_file: bool = True) -> None:
@@ -417,5 +408,6 @@ def _delete_file_record_from_sqlite(file_id: str, delete_vault_file: bool = True
                                 hidden.unlink()
                     except Exception:
                         pass
+            log_file_deleted(conn, file_id)
             conn.execute("DELETE FROM file_transactions WHERE file_id = ?", (file_id,))
             conn.execute("DELETE FROM uploaded_files WHERE file_id = ?", (file_id,))

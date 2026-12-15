@@ -20,6 +20,7 @@ import pandas as pd
 import streamlit as st
 
 from axiom_account_codes import add_entity_account_code
+from axiom_account_detect import detect_account, head_text
 from axiom_categorization import apply_rule_categorization
 from axiom_core import (
     GEMINI_OCR_MODEL,
@@ -29,7 +30,13 @@ from axiom_core import (
 )
 from axiom_dataframe import normalize_financial_dataframe
 from axiom_db import _delete_file_record_from_sqlite, _save_file_record_to_sqlite
-from axiom_dedupe import find_same_content_record
+from axiom_dedupe import (
+    content_hash,
+    find_same_content_record,
+    overlapping_rows_message,
+    record_hash,
+    unique_file_name,
+)
 from axiom_ingestion import get_entity_uploaded_files, sync_entity_ledger_from_files
 from axiom_ledger import append_entity_ledger, get_entity_ledger, set_entity_ledger
 from axiom_ocr import extract_screenshot_structured_gemini, save_screenshot_ocr_markdown
@@ -41,8 +48,9 @@ from axiom_parsing import (
 from axiom_pm_statements import describe_pdf_check
 from axiom_properties import add_entity_property
 from axiom_rules import save_memorized_rule
-from axiom_state import get_active_entity, get_active_tax_year
+from axiom_state import get_active_entity, get_active_tax_year, get_entity_jurisdiction
 from axiom_vault import _save_raw_file_to_vault
+from axiom_verify_run import proof_for_parsed
 from axiom_workbook import parse_coded_workbook_sheets
 
 
@@ -124,6 +132,48 @@ def run_ocr_on_screenshot_record(
         _save_file_record_to_sqlite(target_entity, target_year, file_rec)
         return False, f"OCR failed on '{fname}': {exc}", 0
 
+def _existing_upload_outcome(
+    fname: str,
+    fbytes: bytes,
+    bucket: str,
+    files_list: list[dict[str, object]],
+    run_ocr_immediately: bool,
+    scope: tuple[str, str],
+) -> tuple[bool, str, dict[str, object] | None] | None:
+    """Result for re-uploading a file that is already imported, else ``None`` (import it).
+
+    Only the same name AND the same contents count as "already imported". Same
+    name but different contents is a different file (e.g. two banks'
+    "Export.csv"): the caller imports it under a unique name. A previous record
+    whose parse failed (0 rows) is removed so the file is re-parsed.
+    """
+    target_entity, target_year = scope
+    file_sig = f"{fname}::{len(fbytes)}"
+    new_hash = content_hash(fbytes)
+    for existing in files_list:
+        if str(existing.get("name", "")).strip() != fname:
+            continue
+        existing_hash = record_hash(existing)
+        same_file = existing_hash == new_hash if existing_hash else existing.get("signature") == file_sig
+        if not same_file:
+            continue
+        existing_df = existing.get("df")
+        existing_note = str(existing.get("note", "")).lower()
+        if (
+            bucket in ("csv", "pdf")
+            and (not isinstance(existing_df, pd.DataFrame) or existing_df.empty)
+            and ("parse warning" in existing_note or "no structured table" in existing_note)
+        ):
+            files_list.remove(existing)
+            _delete_file_record_from_sqlite(str(existing.get("id", "")), delete_vault_file=False)
+            return None
+        if bucket == "screenshots" and run_ocr_immediately and existing.get("needs_ocr"):
+            run_ocr_on_screenshot_record(existing, entity=target_entity, tax_year=target_year)
+            return True, f"Updated OCR for '{fname}'.", existing
+        return True, f"'{fname}' is already saved in the {bucket.upper()} vault.", existing
+    return None
+
+
 def ingest_uploaded_file_object(
     uploaded_file,
     entity: str | None = None,
@@ -145,24 +195,11 @@ def ingest_uploaded_file_object(
 
     files_list = get_entity_uploaded_files(target_entity, target_year)
     # Check if already ingested with identical name + byte size in SQLite / session
-    file_sig = f"{fname}::{len(fbytes)}"
-    for existing in files_list:
-        if existing.get("signature") == file_sig or str(existing.get("name", "")).strip() == fname:
-            existing_df = existing.get("df")
-            # If previously failed CSV/PDF parse (0 rows), allow re-parsing now
-            existing_note = str(existing.get("note", "")).lower()
-            if (
-                bucket in ("csv", "pdf")
-                and (not isinstance(existing_df, pd.DataFrame) or existing_df.empty)
-                and ("parse warning" in existing_note or "no structured table" in existing_note)
-            ):
-                files_list.remove(existing)
-                _delete_file_record_from_sqlite(str(existing.get("id", "")), delete_vault_file=False)
-                break
-            if bucket == "screenshots" and run_ocr_immediately and existing.get("needs_ocr"):
-                run_ocr_on_screenshot_record(existing, entity=target_entity, tax_year=target_year)
-                return True, f"Updated OCR for '{fname}'.", existing
-            return True, f"'{fname}' is already saved in the {bucket.upper()} vault.", existing
+    existing_outcome = _existing_upload_outcome(
+        fname, fbytes, bucket, files_list, run_ocr_immediately, (target_entity, target_year)
+    )
+    if existing_outcome is not None:
+        return existing_outcome
 
     # Same contents already imported under another name (e.g. a bank export saved twice)
     same_content = find_same_content_record(fbytes, files_list)
@@ -177,13 +214,36 @@ def ingest_uploaded_file_object(
             pass
         return True, dup_msg, same_content
 
-    # Save raw file bytes to organized local File Vault on disk (`data/vault/<Company>/<Year>/<Bucket>/<Filename>`)
-    vault_path = _save_raw_file_to_vault(target_entity, target_year, bucket, fname, fbytes)
+    # A different file with a name already in use gets "<name> (2)" so neither the
+    # record nor the vault copy of the earlier file is overwritten.
+    original_name = fname
+    fname = unique_file_name(fname, [str(r.get("name", "")) for r in files_list])
+    parsed = parse_upload(
+        fname, fbytes, bucket, getattr(uploaded_file, "type", None), target_entity, run_ocr_immediately
+    )
+    record = commit_parsed(parsed, target_entity, target_year, files_list)
+    return True, _saved_upload_message(record, files_list, original_name), record
 
+
+def parse_upload(
+    fname: str,
+    fbytes: bytes,
+    bucket: str,
+    mime_type: str | None,
+    entity: str,
+    run_ocr_immediately: bool = True,
+) -> dict[str, object]:
+    """Read a file into categorised rows + its verification proof — no vault, DB or ledger writes.
+
+    Returns ``{name, bucket, data, mime_type, df, proof, note, needs_ocr, ocr_meta, account}``,
+    the input for :func:`commit_parsed` (also staged by the import wizard).
+    """
     raw_df = pd.DataFrame()
     parse_note = ""
     needs_ocr = False
     ocr_meta: dict[str, object] | None = None
+    proof: dict | None = None
+    mime = mime_type or ("image/png" if fname.lower().endswith(".png") else "image/jpeg")
 
     try:
         if bucket == "csv":
@@ -193,39 +253,7 @@ def ingest_uploaded_file_object(
             # ✅ reconciled / ⚠️ mismatch, unverified or unrecognised / no-table note
             parse_note = describe_pdf_check(raw_df)
         elif bucket == "screenshots":
-            has_api_key = bool(st.session_state.get("google_genai_api_key", "").strip())
-            mime_type = getattr(uploaded_file, "type", None) or (
-                "image/png" if fname.lower().endswith(".png") else "image/jpeg"
-            )
-            if run_ocr_immediately and has_api_key:
-                try:
-                    ocr_meta = extract_screenshot_structured_gemini(
-                        image_bytes=fbytes,
-                        mime_type=mime_type,
-                        api_key=st.session_state.get("google_genai_api_key", ""),
-                        run_dynamic_ai_fallback=True,
-                    )
-                    maybe_df = ocr_meta.get("df")
-                    raw_df = maybe_df if isinstance(maybe_df, pd.DataFrame) else pd.DataFrame()
-                    if raw_df.empty:
-                        summary_note = str(ocr_meta.get("notes") or "").strip()
-                        parse_note = (
-                            f"{summary_note} · Saved .ocr.md"
-                            if summary_note
-                            else "Account/Loan summary screenshot · Saved .ocr.md"
-                        )
-                    else:
-                        parse_note = f"Auto-OCR ({GEMINI_OCR_MODEL}) · Saved .ocr.md"
-                except Exception as ocr_exc:
-                    needs_ocr = True
-                    parse_note = f"OCR pending ({str(ocr_exc)[:60]}). Click '🔍 Run OCR' or open file."
-            else:
-                needs_ocr = True
-                parse_note = (
-                    "Saved to Vault — click '🔍 Run OCR on Screenshots' above or open file to extract rows."
-                    if has_api_key
-                    else "Saved to Vault — open file to run OCR or code receipt row."
-                )
+            raw_df, parse_note, needs_ocr, ocr_meta = _ocr_screenshot_on_upload(fbytes, mime, run_ocr_immediately)
         else:
             raw_df = extract_other_document_tables(fbytes, fname)
     except Exception as exc:
@@ -237,46 +265,125 @@ def ingest_uploaded_file_object(
             norm_df = raw_df.copy()
         else:
             norm_df = normalize_financial_dataframe(raw_df)
-        categorized_df = apply_rule_categorization(norm_df, entity=target_entity)
+        categorized_df = apply_rule_categorization(norm_df, entity=entity)
+        # ✅ verified / 🟡 needs statement balance / ⚠️ doesn't add up (axiom_verify)
+        proof = proof_for_parsed(bucket, raw_df, norm_df, categorized_df, get_entity_jurisdiction(entity))
+        if proof is not None:
+            parse_note = proof["headline"]
+    elif bucket == "screenshots":
+        # Provide a ready-to-edit 1-row template for a receipt screenshot so user can code it immediately
+        categorized_df = pd.DataFrame(
+            [
+                {
+                    "Date": datetime.now().strftime("%Y-%m-%d"),
+                    "Amount": 0.0,
+                    "Description": Path(fname).stem.replace("_", " ").replace("-", " "),
+                    "Property": UNASSIGNED_PROPERTY,
+                    "Account Code": "Uncategorized",
+                }
+            ]
+        )[STANDARD_COLUMNS]
+        categorized_df = apply_rule_categorization(categorized_df, entity=entity)
     else:
-        if bucket == "screenshots":
-            # Provide a ready-to-edit 1-row template for a receipt screenshot so user can code it immediately
-            categorized_df = pd.DataFrame(
-                [
-                    {
-                        "Date": datetime.now().strftime("%Y-%m-%d"),
-                        "Amount": 0.0,
-                        "Description": Path(fname).stem.replace("_", " ").replace("-", " "),
-                        "Property": UNASSIGNED_PROPERTY,
-                        "Account Code": "Uncategorized",
-                    }
-                ]
-            )[STANDARD_COLUMNS]
-            categorized_df = apply_rule_categorization(categorized_df, entity=target_entity)
-        else:
-            categorized_df = pd.DataFrame(columns=STANDARD_COLUMNS)
+        categorized_df = pd.DataFrame(columns=STANDARD_COLUMNS)
 
+    return {
+        "name": fname,
+        "bucket": bucket,
+        "data": fbytes,
+        "mime_type": mime if bucket == "screenshots" else "",
+        "df": categorized_df,
+        "proof": proof,
+        "note": parse_note,
+        "needs_ocr": needs_ocr,
+        "ocr_meta": ocr_meta,
+        "account": detect_account(fname, head_text(bucket, fbytes)),
+    }
+
+
+def _ocr_screenshot_on_upload(
+    fbytes: bytes, mime_type: str, run_ocr_immediately: bool
+) -> tuple[pd.DataFrame, str, bool, dict[str, object] | None]:
+    """(rows, note, needs_ocr, ocr_meta) for a screenshot: Gemini OCR now if a key is set."""
+    has_api_key = bool(st.session_state.get("google_genai_api_key", "").strip())
+    if not (run_ocr_immediately and has_api_key):
+        note = (
+            "Saved to Vault — click '🔍 Run OCR on Screenshots' above or open file to extract rows."
+            if has_api_key
+            else "Saved to Vault — open file to run OCR or code receipt row."
+        )
+        return pd.DataFrame(), note, True, None
+    try:
+        ocr_meta = extract_screenshot_structured_gemini(
+            image_bytes=fbytes,
+            mime_type=mime_type,
+            api_key=st.session_state.get("google_genai_api_key", ""),
+            run_dynamic_ai_fallback=True,
+        )
+    except Exception as ocr_exc:
+        return pd.DataFrame(), f"OCR pending ({str(ocr_exc)[:60]}). Click '🔍 Run OCR' or open file.", True, None
+    maybe_df = ocr_meta.get("df")
+    raw_df = maybe_df if isinstance(maybe_df, pd.DataFrame) else pd.DataFrame()
+    if raw_df.empty:
+        summary_note = str(ocr_meta.get("notes") or "").strip()
+        note = f"{summary_note} · Saved .ocr.md" if summary_note else "Account/Loan summary screenshot · Saved .ocr.md"
+    else:
+        note = f"Auto-OCR ({GEMINI_OCR_MODEL}) · Saved .ocr.md"
+    return raw_df, note, False, ocr_meta
+
+
+def commit_parsed(
+    parsed: dict[str, object],
+    entity: str,
+    tax_year: str,
+    files_list: list[dict[str, object]],
+    sync: bool = True,
+) -> dict[str, object]:
+    """Save a parsed file: vault copy, file record, SQLite and (unless ``sync=False``) the ledger."""
+    fname, bucket, fbytes = str(parsed["name"]), str(parsed["bucket"]), bytes(parsed["data"])
+    vault_path = _save_raw_file_to_vault(entity, tax_year, bucket, fname, fbytes)
     file_id = f"file_{int(time.time() * 1000)}_{len(files_list) + 1}"
     record: dict[str, object] = {
         "id": file_id,
-        "signature": file_sig,
+        "signature": f"{fname}::{len(fbytes)}",
         "name": fname,
         "bucket": bucket,
         "vault_path": vault_path,
         "uploaded_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "df": categorized_df,
+        "df": parsed["df"],
         "raw_bytes": fbytes if bucket == "screenshots" else None,
-        "mime_type": getattr(uploaded_file, "type", "image/png") if bucket == "screenshots" else "",
-        "needs_ocr": needs_ocr,
-        "note": parse_note,
+        "mime_type": parsed.get("mime_type") or "",
+        "needs_ocr": bool(parsed.get("needs_ocr")),
+        "note": str(parsed.get("note") or ""),
+        "proof": parsed.get("proof"),
+        "account": str(parsed.get("account") or ""),
     }
+    ocr_meta = parsed.get("ocr_meta")
     if bucket == "screenshots" and ocr_meta is not None:
-        md_path = save_screenshot_ocr_markdown(record, target_entity, target_year, ocr_meta=ocr_meta)
-        record["ocr_md_path"] = md_path
+        record["ocr_md_path"] = save_screenshot_ocr_markdown(record, entity, tax_year, ocr_meta=ocr_meta)
     files_list.append(record)
-    _save_file_record_to_sqlite(target_entity, target_year, record)
-    sync_entity_ledger_from_files(target_entity, target_year)
-    return True, f"Saved '{fname}' to Vault & SQLite ({len(categorized_df):,} rows).", record
+    _save_file_record_to_sqlite(entity, tax_year, record)
+    if sync:
+        sync_entity_ledger_from_files(entity, tax_year)
+    return record
+
+
+def _saved_upload_message(record: dict[str, object], files_list: list[dict[str, object]], original_name: str) -> str:
+    """Success message, plus renamed-file and overlapping-statement warnings (also toasted)."""
+    fname = str(record.get("name", ""))
+    df = record.get("df")
+    n_rows = len(df) if isinstance(df, pd.DataFrame) else 0
+    msg = f"Saved '{fname}' to Vault & SQLite ({n_rows:,} rows)."
+    if fname != original_name:
+        msg += f" A different file named '{original_name}' already exists, so this one was saved as '{fname}'."
+    overlap_msg = overlapping_rows_message(record, files_list)
+    if overlap_msg:
+        msg += f" ⚠️ {overlap_msg}"
+        try:
+            st.toast(f"⚠️ {overlap_msg}")
+        except Exception:
+            pass
+    return msg
 
 def import_codes_workbook_into_entity(
     file_bytes: bytes,
@@ -352,5 +459,7 @@ def import_codes_workbook_into_entity(
         "added_properties": added_props,
         "saved_rules": saved_rules,
         "imported_tx_count": imported_tx_count,
+        # Bank-sheet amounts that couldn't be read (imported as 0.00) — callers must warn.
+        "amount_issues": list(parsed["combined_bank_df"].attrs.get("amount_issues") or []),
         "parsed": parsed,
     }

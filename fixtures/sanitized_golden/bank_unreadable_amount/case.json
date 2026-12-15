@@ -1,0 +1,5 @@
+{
+  "origin": "synthetic",
+  "file_name": "typo.csv",
+  "description": "Letter O instead of zero -> must fail, never guessed"
+}

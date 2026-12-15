@@ -1,0 +1,40 @@
+{
+  "source": "Spreadsheet",
+  "status": "verified",
+  "method": "running balance",
+  "rows": 6,
+  "money_in": 1300.42,
+  "money_out": -1445.11,
+  "net": -144.69,
+  "first_date": "2025-04-02",
+  "last_date": "2025-04-30",
+  "opening": 2000.0,
+  "closing": 1855.31,
+  "account": "",
+  "checks": [
+    {
+      "label": "Running balance (5 links, oldest first)",
+      "source": -794.69,
+      "imported": -794.69,
+      "ok": true
+    }
+  ],
+  "row_digest": "19846b541af6b926",
+  "first_rows": [
+    [
+      "2025-04-02",
+      650.0,
+      "SAMPLE TENANT"
+    ],
+    [
+      "2025-04-05",
+      -123.45,
+      "SAMPLE POWER CO"
+    ],
+    [
+      "2025-04-09",
+      -1234.56,
+      "SAMPLE BANK LOAN"
+    ]
+  ]
+}

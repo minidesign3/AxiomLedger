@@ -1,0 +1,5 @@
+{
+  "origin": "synthetic",
+  "file_name": "broken.csv",
+  "description": "One amount 10.00 off its running balance -> must fail on 16/04"
+}

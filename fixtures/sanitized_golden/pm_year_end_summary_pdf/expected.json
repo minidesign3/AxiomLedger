@@ -1,0 +1,82 @@
+{
+  "source": "PM Year End Summary",
+  "status": "verified",
+  "method": "statement totals",
+  "rows": 7,
+  "money_in": 3040.0,
+  "money_out": -241.5,
+  "net": 2798.5,
+  "first_date": "2025-09-30",
+  "last_date": "2026-02-28",
+  "opening": null,
+  "closing": null,
+  "account": "",
+  "checks": [
+    {
+      "label": "Statement total: Totals Rent 1 Test Street, Sampletown",
+      "source": 3000.0,
+      "imported": 3000.0,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Totals Intro. Funds 1 Test Street, Sampletown",
+      "source": 0.0,
+      "imported": 0.0,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Totals T. Reimburse 1 Test Street, Sampletown",
+      "source": 40.0,
+      "imported": 40.0,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Totals Fees 1 Test Street, Sampletown",
+      "source": 210.0,
+      "imported": 210.0,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Totals GST 1 Test Street, Sampletown",
+      "source": 31.5,
+      "imported": 31.5,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Totals Invoices 1 Test Street, Sampletown",
+      "source": 601.0,
+      "imported": 601.0,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Totals Payments 1 Test Street, Sampletown",
+      "source": 2197.5,
+      "imported": 2197.5,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Totals Net 1 Test Street, Sampletown",
+      "source": -50.0,
+      "imported": -50.0,
+      "ok": true
+    }
+  ],
+  "row_digest": "8525655b2d53da8f",
+  "first_rows": [
+    [
+      "2025-09-30",
+      1000.0,
+      "PM Year End Summary: Rent | 2025 Sep"
+    ],
+    [
+      "2025-09-30",
+      40.0,
+      "PM Year End Summary: Tenant Reimbursement | 2025 Sep"
+    ],
+    [
+      "2025-09-30",
+      -70.0,
+      "PM Year End Summary: Management Fees | 2025 Sep"
+    ]
+  ]
+}

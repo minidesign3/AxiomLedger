@@ -1,0 +1,52 @@
+{
+  "source": "PM Expense Report",
+  "status": "verified",
+  "method": "statement totals",
+  "rows": 4,
+  "money_in": 0.0,
+  "money_out": -1835.56,
+  "net": -1835.56,
+  "first_date": "2025-09-05",
+  "last_date": "2026-02-03",
+  "opening": null,
+  "closing": null,
+  "account": "",
+  "checks": [
+    {
+      "label": "Statement total: Property Total 1 Test Street, Sampletown",
+      "source": -601.0,
+      "imported": -601.0,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Property Total 2 Example Road, Sampletown",
+      "source": -1234.56,
+      "imported": -1234.56,
+      "ok": true
+    },
+    {
+      "label": "Statement total: Report Total",
+      "source": -1835.56,
+      "imported": -1835.56,
+      "ok": true
+    }
+  ],
+  "row_digest": "d055639875eea26c",
+  "first_rows": [
+    [
+      "2025-09-05",
+      -100.0,
+      "PM: Appliance Repairs | Widget Electrical Ltd -FIX OVEN (Invoice Creditor: Widget Electrical Ltd ) | Ref INV-1 | PM Txn 1000001"
+    ],
+    [
+      "2025-11-07",
+      -250.5,
+      "PM: Council Rates | Sample Council Rates Nov 25 (Invoice Creditor: Sample Council) | Ref R-77 | PM Txn 1000002"
+    ],
+    [
+      "2026-02-03",
+      -250.5,
+      "PM: Council Rates | Sample Council Rates 3/4 | Ref R-77 | PM Txn 1000003"
+    ]
+  ]
+}

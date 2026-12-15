@@ -90,6 +90,10 @@ def _write_summary(ws, result: ExportResult, entity: str, tax_year: str, period:
     status = "READY — no blocking issues" if result.ready else f"NOT READY — {len(result.blockers)} blocking issue(s), see Checks"
     header = [("Entity", entity), ("Financial year", f"{tax_year} ({period})"), ("Status", status),
               ("Transactions", len(result.rows)), ("Generated", datetime.now().strftime("%d/%m/%Y %H:%M"))]
+    if result.files is not None and not result.files.empty:
+        counts = result.files["Status"].value_counts()
+        header.insert(3, ("Figures checked", " · ".join(f"{k}: {v}" for k, v in counts.items())
+                          + " — see Figures Check"))
     for i, (k, v) in enumerate(header, start=1):
         ws.cell(row=i, column=1, value=k).font = _BOLD
         ws.cell(row=i, column=2, value=v)
@@ -105,6 +109,24 @@ def _write_summary(ws, result: ExportResult, entity: str, tax_year: str, period:
     _autosize(ws)
 
 
+def _write_figures_sheets(wb, result: ExportResult) -> None:
+    """'Figures Check' (every file's proof) and 'Bank Accounts' (coverage + year-end balances)."""
+    if result.files is not None and not result.files.empty:
+        ws = wb.create_sheet("Figures Check")
+        _write_table(ws, result.files, money_cols=("Net",))
+        ws.freeze_panes = "A2"
+        _autosize(ws, max_width=90)
+    coverage = result.coverage
+    if coverage is None or not getattr(coverage, "accounts", None):
+        return
+    ws = wb.create_sheet("Bank Accounts")
+    ws.cell(row=1, column=1, value="Year-end balances (imported vs bank)").font = _BOLD
+    row = _write_table(ws, coverage.year_end_table(), 2, money_cols=("Closing (imported)", "Closing (bank says)"))
+    ws.cell(row=row + 1, column=1, value="Months with transactions per account").font = _BOLD
+    _write_table(ws, coverage.grid().reset_index(names="Account"), row + 2)
+    _autosize(ws, max_width=40)
+
+
 def build_pack_bytes(
     result: ExportResult,
     entity: str,
@@ -112,7 +134,7 @@ def build_pack_bytes(
     period: str = "",
     jurisdiction: str = "NZ",
 ) -> bytes:
-    """Render the four-sheet workbook for ``result``."""
+    """Render the workbook for ``result`` (+ change sheets when anything was edited)."""
     wb = Workbook()
     _write_summary(wb.active, result, entity, tax_year, period)
     wb.active.title = "Summary"
@@ -130,6 +152,7 @@ def build_pack_bytes(
             for j in range(1, 5):
                 ws_checks.cell(row=i, column=j).fill = fill
     _autosize(ws_checks, max_width=110)
+    _write_figures_sheets(wb, result)
     ws_prop = wb.create_sheet("Per Property", 1)
     write_per_property(ws_prop, result.rows, _write_table)
     _autosize(ws_prop)
@@ -139,6 +162,15 @@ def build_pack_bytes(
     ws_ex = wb.create_sheet("Excluded")
     _write_table(ws_ex, result.excluded, money_cols=("Amount",), jurisdiction=jurisdiction)
     _autosize(ws_ex)
+    if result.changed is not None and not result.changed.empty:
+        ws_chg = wb.create_sheet("Changes from import")
+        _write_table(ws_chg, result.changed, money_cols=("Amount (imported)", "Amount (now)"))
+        _autosize(ws_chg)
+    if result.change_log is not None and not result.change_log.empty:
+        ws_log = wb.create_sheet("Change Log")
+        _write_table(ws_log, result.change_log)
+        ws_log.freeze_panes = "A2"
+        _autosize(ws_log, max_width=80)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

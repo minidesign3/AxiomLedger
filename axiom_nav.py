@@ -7,7 +7,7 @@ router: it builds the ``st.Page`` list here and runs the selected page. Every
 ``st.switch_page`` target must use the constants below instead of raw paths.
 
 Page map (sidebar order):
-  Workspace — Inbox (upload & file board), Review & Ledger, Loans (loan-target entity only), Ask Axiom
+  Workspace — Inbox (upload & file board), Review & Ledger, Ready for accountant?, Loans (loan-target entity only), Ask Axiom
   System    — Background Jobs (only when ``AXIOM_DEBUG=1``; demo-only workers)
 """
 
@@ -22,6 +22,7 @@ LEDGER_PAGE = "views/ledger.py"
 LOANS_PAGE = "views/loans.py"
 JOBS_PAGE = "views/jobs.py"
 ASK_PAGE = "views/ask_axiom.py"
+READY_PAGE = "views/ready.py"
 
 _TRUTHY = {"1", "true", "yes", "on"}
 
@@ -40,6 +41,7 @@ def build_navigation_pages(*, show_loans: bool = True) -> dict[str, list[st.Page
     workspace = [
         st.Page(INBOX_PAGE, title="Inbox", icon=":material/inbox:", url_path="inbox", default=True),
         st.Page(LEDGER_PAGE, title="Review & Ledger", icon=":material/fact_check:", url_path="ledger"),
+        st.Page(READY_PAGE, title="Ready for accountant?", icon=":material/verified:", url_path="ready"),
     ]
     if show_loans:
         workspace.append(st.Page(LOANS_PAGE, title="Loans", icon=":material/account_balance:", url_path="loans"))

@@ -1,0 +1,33 @@
+{
+  "source": "Bank CSV",
+  "status": "needs_input",
+  "method": "",
+  "rows": 6,
+  "money_in": 1300.42,
+  "money_out": -1445.11,
+  "net": -144.69,
+  "first_date": "2025-04-02",
+  "last_date": "2025-04-30",
+  "opening": null,
+  "closing": null,
+  "account": "BNZ 02-0123-0456789-000",
+  "checks": [],
+  "row_digest": "e164e9226b3871f8",
+  "first_rows": [
+    [
+      "02/04/2025",
+      650.0,
+      "SAMPLE TENANT | RENT 1 TEST ST | C0 | R0 | AP | 02-0123-0456789-000 | 0"
+    ],
+    [
+      "05/04/2025",
+      -123.45,
+      "SAMPLE POWER CO | POWER APR | C1 | R1 | AP | 02-0123-0456789-000 | 1"
+    ],
+    [
+      "09/04/2025",
+      -1234.56,
+      "SAMPLE BANK LOAN | LOAN REPAYMENT | C2 | R2 | AP | 02-0123-0456789-000 | 2"
+    ]
+  ]
+}

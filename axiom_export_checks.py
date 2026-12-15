@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from axiom_core import STANDARD_COLUMNS, UNASSIGNED_PROPERTY
+from axiom_coverage import coverage_report
 from axiom_dates import (
     ISSUE_BLANK,
     ISSUE_OUTSIDE_FY,
@@ -36,10 +37,18 @@ from axiom_dates import (
     normalize_date,
     parse_any_date,
 )
-from axiom_dedupe import duplicate_content_groups, screenshot_bank_overlap_mask
+from axiom_dedupe import (
+    describe_overlap,
+    duplicate_content_groups,
+    open_overlaps,
+    screenshot_bank_overlap_mask,
+)
 from axiom_ledger_sync import LEDGER_ONLY, ledger_with_sources
 from axiom_pm_recon import ReconResult, own_account_rows, reconcile
 from axiom_pm_rows import detect_pm_double_count
+from axiom_verify import ACCEPTED, BLOCKING, effective_status
+from axiom_verify import status_line as verify_line
+from axiom_verify_run import VERIFIABLE_BUCKETS
 
 EXPORT_COLUMNS = [*STANDARD_COLUMNS, "Type", "Source File", "Source Type"]
 _NON_PL_RE = re.compile(
@@ -64,6 +73,10 @@ class ExportResult:
     excluded: pd.DataFrame
     checks: list[Check] = field(default_factory=list)
     recon: ReconResult | None = None
+    changed: pd.DataFrame | None = None  # rows whose date/amount/text differ from the import
+    change_log: pd.DataFrame | None = None
+    coverage: object = None  # axiom_coverage.CoverageReport
+    files: pd.DataFrame | None = None  # axiom_readiness.files_table
 
     @property
     def blockers(self) -> list[Check]:
@@ -167,10 +180,14 @@ def _file_checks(records: list[dict[str, object]], aligned: bool, rows: pd.DataF
     for names in duplicate_content_groups(records):
         checks.append(Check("blocker", "Same file imported twice", len(names),
                             "Identical contents: " + " = ".join(names) + " — delete all but one."))
-    for rec in records:
-        note = str(rec.get("note") or "")
-        if note.startswith("⚠️"):
-            checks.append(Check("blocker", f"File warning: {rec.get('name')}", 1, note))
+    still, cleared = open_overlaps(records)
+    for hit in still:
+        checks.append(Check("blocker", "Statements overlap", hit["rows"], describe_overlap(hit)))
+    for hit, ack in cleared:
+        checks.append(Check("info", "Overlap checked by you", hit["rows"],
+                            f"{' & '.join(hit['files'])}: {hit['rows']} matching row(s) are different "
+                            f"transactions (your reason: {ack['reason']})."))
+    checks += _proof_checks(records)
     double = detect_pm_double_count(rows)
     if double:
         checks.append(Check("blocker", "Rent counted twice", 1, double))
@@ -178,6 +195,32 @@ def _file_checks(records: list[dict[str, object]], aligned: bool, rows: pd.DataF
     if n_ledger_only:
         checks.append(Check("warning", "Rows not linked to a file", n_ledger_only,
                             f"{n_ledger_only} row(s) exist only in the master ledger (not tied to an uploaded file)."))
+    return checks
+
+
+def _proof_checks(records: list[dict[str, object]]) -> list[Check]:
+    """Per-file figures check (axiom_verify): ❌/🟡/changed block the export."""
+    checks: list[Check] = []
+    unchecked: list[str] = []
+    for rec in records:
+        name, df = str(rec.get("name", "")), rec.get("df")
+        proof = rec.get("proof") if isinstance(rec.get("proof"), dict) else None
+        if proof:
+            status = effective_status(proof, df)
+            if status in BLOCKING:
+                checks.append(Check("blocker", f"Figures check: {name}", 1, verify_line(proof, df)))
+            elif status == ACCEPTED:
+                checks.append(Check("info", f"Accepted without full check: {name}", 1, verify_line(proof, df)))
+            continue
+        note = str(rec.get("note") or "")
+        if note.startswith("⚠️"):
+            checks.append(Check("blocker", f"File warning: {name}", 1, note))
+        elif str(rec.get("bucket", "")) in VERIFIABLE_BUCKETS and isinstance(df, pd.DataFrame) and not df.empty:
+            unchecked.append(name)
+    if unchecked:
+        checks.append(Check("warning", "Files not checked yet", len(unchecked),
+                            "Imported before figure checks existed: " + ", ".join(unchecked)
+                            + " — click 'Check file(s) now' on the Inbox board."))
     return checks
 
 
@@ -220,6 +263,8 @@ class ExportConfig:
     statements: dict[str, dict] | None = None
     payee_map: dict[str, list[str]] | None = None
     entity: str = ""
+    changed: pd.DataFrame | None = None
+    year_end: dict[str, float] | None = None  # bank's year-end balance per account (typed)
 
 
 def build_export(ledger: pd.DataFrame, records: list[dict[str, object]], **options) -> ExportResult:
@@ -235,16 +280,38 @@ def build_export(ledger: pd.DataFrame, records: list[dict[str, object]], **optio
     kept, excluded = _split_excluded(rows, cfg.include_overlaps, recon.matched_mask if recon else None)
     checks = _file_checks(records, aligned, kept) + _recon_checks(recon, kept, cfg.entity) + _row_checks(kept, unassigned)
     checks += _code_checks(kept, list(cfg.codes or []), list(cfg.properties or []))
+    coverage = coverage_report(records, cfg.fy, cfg.jurisdiction, cfg.year_end)
+    checks += [Check(f["level"], f["name"], f["count"], f["detail"]) for f in coverage.findings]
+    checks += _changed_checks(cfg.changed)
     for reason, grp in excluded.groupby("Excluded Because"):
         checks.append(Check("info", "Left out of export", len(grp), f"{len(grp)} row(s): {reason}."))
     return ExportResult(rows=kept[EXPORT_COLUMNS].reset_index(drop=True),
                         excluded=excluded[[*EXPORT_COLUMNS, "Excluded Because"]].reset_index(drop=True),
-                        checks=checks, recon=recon)
+                        checks=checks, recon=recon, changed=cfg.changed, coverage=coverage)
+
+
+def _coverage_checks(records: list[dict[str, object]], cfg: ExportConfig) -> list[Check]:
+    """Missing statements per bank account (axiom_coverage)."""
+    report = coverage_report(records, cfg.fy, cfg.jurisdiction, cfg.year_end)
+    return [Check(f["level"], f["name"], f["count"], f["detail"]) for f in report.findings]
+
+
+def _changed_checks(changed: pd.DataFrame | None) -> list[Check]:
+    """Rows edited away from what the statement said (kept, but the accountant should see them)."""
+    if changed is None or changed.empty:
+        return []
+    amt = changed[changed["Amount (imported)"].round(2) != changed["Amount (now)"].round(2)]
+    net = round(float((amt["Amount (now)"] - amt["Amount (imported)"]).sum()), 2)
+    files = ", ".join(sorted(set(changed["File"])))
+    return [Check("warning", "Figures changed after import", len(changed),
+                  f"{len(changed)} row(s) no longer match their statement ({len(amt)} amount change(s), net "
+                  f"{_money(net)}) in {files} — see the 'Changes from import' sheet.")]
 
 
 def prepare_export(entity: str, tax_year: str, include_overlaps: bool = False) -> ExportResult:
     """App wrapper: load ledger, files, codes, properties and jurisdiction for ``build_export``."""
     from axiom_account_codes import get_entity_account_codes
+    from axiom_audit_store import change_log, changed_from_original
     from axiom_dates import fy_bounds
     from axiom_dedupe import _record_bytes
     from axiom_ingestion import get_entity_uploaded_files
@@ -252,12 +319,13 @@ def prepare_export(entity: str, tax_year: str, include_overlaps: bool = False) -
     from axiom_pm_payouts import statement_payouts
     from axiom_pm_recon import get_saved_payee_map
     from axiom_properties import get_entity_properties
+    from axiom_readiness import files_table, get_year_end_balances
     from axiom_state import get_entity_jurisdiction
 
     jurisdiction = get_entity_jurisdiction(entity)
     # Files first: loading them may repair records and rebuild the ledger.
     records = get_entity_uploaded_files(entity, tax_year)
-    return build_export(
+    result = build_export(
         get_entity_ledger(entity, tax_year),
         records,
         jurisdiction=jurisdiction,
@@ -269,4 +337,9 @@ def prepare_export(entity: str, tax_year: str, include_overlaps: bool = False) -
         statements=statement_payouts(records, _record_bytes),
         payee_map=get_saved_payee_map(entity),
         entity=entity,
+        changed=changed_from_original([str(r.get("id", "")) for r in records]),
+        year_end=get_year_end_balances(entity, tax_year),
     )
+    result.change_log = change_log(entity, tax_year)
+    result.files = files_table(records)
+    return result

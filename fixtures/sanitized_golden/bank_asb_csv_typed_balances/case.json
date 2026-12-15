@@ -1,0 +1,9 @@
+{
+  "origin": "synthetic",
+  "file_name": "Export20260415.csv",
+  "statement_balances": {
+    "opening": 2000.0,
+    "closing": 1855.31
+  },
+  "description": "Same ASB export with the statement balances typed in -> verified"
+}

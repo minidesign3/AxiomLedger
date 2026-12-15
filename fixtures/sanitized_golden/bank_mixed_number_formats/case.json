@@ -1,0 +1,5 @@
+{
+  "origin": "synthetic",
+  "file_name": "formats.csv",
+  "description": "$, thousands, (neg), DR/CR, trailing minus, balance -> verified"
+}

@@ -231,3 +231,23 @@ class TestSchemaGuard:
                 ).fetchall()
             }
         assert {"kv_settings", "uploaded_files", "file_transactions", "master_ledgers"} <= tables
+
+
+def test_proof_json_is_migrated_and_round_trips(temp_db):
+    import json
+
+    import axiom_ledger
+
+    temp_db._ensure_sqlite_schema()
+    with temp_db._get_sqlite_conn() as conn:  # an old DB without the column gets it added
+        conn.execute("ALTER TABLE uploaded_files DROP COLUMN proof_json")
+    temp_db._SCHEMA_READY.clear()
+    df = _ledger_df([["2026-01-01", 1.0, "x", UNASSIGNED_PROPERTY, "Uncategorized"]])
+    proof = {"status": "verified", "headline": "✅", "checks": [], "rows": 1, "net": 1.0}
+    rec = {"id": "f1", "name": "a.csv", "bucket": "csv", "df": df, "proof": proof}
+    temp_db._save_file_record_to_sqlite("E", "2026", rec)
+    with temp_db._get_sqlite_conn() as conn:
+        stored = conn.execute("SELECT proof_json FROM uploaded_files WHERE file_id = 'f1'").fetchone()[0]
+    assert json.loads(stored) == proof
+    assert axiom_ledger._load_proof(stored) == proof
+    assert axiom_ledger._load_proof("") is None and axiom_ledger._load_proof("{bad") is None

@@ -1,0 +1,33 @@
+{
+  "source": "Bank CSV",
+  "status": "needs_input",
+  "method": "",
+  "rows": 6,
+  "money_in": 1300.42,
+  "money_out": -1445.11,
+  "net": -144.69,
+  "first_date": "2025-04-02",
+  "last_date": "2025-04-30",
+  "opening": null,
+  "closing": null,
+  "account": "ASB 12-3011-0123456-50",
+  "checks": [],
+  "row_digest": "7704ad51a78796f5",
+  "first_rows": [
+    [
+      "2025/04/02",
+      650.0,
+      "SAMPLE TENANT | RENT 1 TEST ST | D/C | 2025040200"
+    ],
+    [
+      "2025/04/05",
+      -123.45,
+      "SAMPLE POWER CO | POWER APR | D/C | 2025040501"
+    ],
+    [
+      "2025/04/09",
+      -1234.56,
+      "SAMPLE BANK LOAN | LOAN REPAYMENT | D/C | 2025040902"
+    ]
+  ]
+}

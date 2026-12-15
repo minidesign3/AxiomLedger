@@ -1,0 +1,33 @@
+{
+  "source": "Bank CSV",
+  "status": "needs_input",
+  "method": "",
+  "rows": 6,
+  "money_in": 1300.42,
+  "money_out": -1445.11,
+  "net": -144.69,
+  "first_date": "2025-04-02",
+  "last_date": "2025-04-30",
+  "opening": null,
+  "closing": null,
+  "account": "",
+  "checks": [],
+  "row_digest": "020962d762a22f21",
+  "first_rows": [
+    [
+      "04/02/2025",
+      650.0,
+      "SAMPLE TENANT | Sale"
+    ],
+    [
+      "04/05/2025",
+      -123.45,
+      "SAMPLE POWER CO | Sale"
+    ],
+    [
+      "04/09/2025",
+      -1234.56,
+      "SAMPLE BANK LOAN | Sale"
+    ]
+  ]
+}
